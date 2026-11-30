@@ -39,6 +39,22 @@ def _evidence(record):
     return isinstance(refs, list) and any(isinstance(r, str) and r.strip() for r in refs)
 
 
+def failed_execution(folder, error):
+    """Keep native measurements when later observation or review raised."""
+    receipt = {"delivery_passed": None, "reused": None, "resource_valid": None,
+               "calls": None, "tokens": None, "usage_complete": False}
+    path = Path(folder) / "execution.json"
+    if path.is_file():
+        try:
+            measured = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(measured, dict):
+                receipt.update(measured)
+        except (OSError, ValueError):
+            pass
+    receipt["error"] = f"{type(error).__name__}: {error}"
+    return receipt
+
+
 def _trial(actor, task, skill, settings, folder):
     folder.mkdir(parents=True)
     try:
@@ -46,8 +62,7 @@ def _trial(actor, task, skill, settings, folder):
         if not isinstance(record, dict):
             raise ValueError("Actor must return a JSON receipt")
     except Exception as exc:
-        # A failed or incomplete execution may have incurred an unknown cost.
-        record = {"error": f"{type(exc).__name__}: {exc}", "usage_complete": False}
+        record = failed_execution(folder, exc)
     record["evidence_dir"] = str(folder.resolve())
     _save(folder / "trial-receipt.json", record)
     return record
@@ -63,12 +78,20 @@ def _review(pairs):
     reasons, issues = [], []
     totals = {}
     pending = False
+    confirmed_failure = False
+
+    def add_issue(pair, message, **detail):
+        receipt = pair["skill"]
+        if _evidence(receipt):
+            issues.append({"task_id": pair["task_id"], "issue": message,
+                           "evidence": receipt["evidence"], **detail})
+
     for arm in ("direct", "skill"):
         receipts = [pair[arm] for pair in pairs]
-        if all(_measured(r) for r in receipts):
-            totals[arm] = {k: sum(r[k] for r in receipts) for k in ("tokens", "calls")}
-        else:
-            totals[arm] = {"tokens": None, "calls": None}
+        totals[arm] = {"tokens": sum(r["tokens"] for r in receipts) if all(_measured(r) for r in receipts) else None,
+                       "calls": sum(r["calls"] for r in receipts) if all(
+                           type(r.get("calls")) is int and r["calls"] >= 0 for r in receipts) else None}
+        if totals[arm]["tokens"] is None:
             reasons.append(f"{arm}: incomplete all-attempt usage")
             pending = True
         for pair, receipt in zip(pairs, receipts):
@@ -82,6 +105,8 @@ def _review(pairs):
                 pending = True
             elif arm == "skill" and not delivered:
                 reasons.append(f"{prefix}: required delivery failed")
+                confirmed_failure = True
+                add_issue(pair, "Required delivery failed on this matched task.")
             if arm == "skill":
                 for issue in receipt.get("issues") or []:
                     if issue and _evidence(receipt):
@@ -92,16 +117,35 @@ def _review(pairs):
                     pending = True
                 if receipt.get("resource_valid") is False:
                     reasons.append(f"{prefix}: resource failed")
+                    confirmed_failure = True
+                    add_issue(pair, "A required resource failed its observed check.")
                 elif receipt.get("reused") is True and receipt.get("resource_valid") is not True:
                     reasons.append(f"{prefix}: resource behavior unverified")
                     pending = True
     if not any(p["skill"].get("reused") is True for p in pairs):
         reasons.append("No observed reuse across the paired tasks")
-    if all(totals[a]["tokens"] is not None for a in totals):
-        for metric in ("tokens", "calls"):
-            if totals["skill"][metric] >= totals["direct"][metric]:
-                reasons.append(f"Aggregate {metric} did not decrease")
-    if pending:
+        if all(p["skill"].get("reused") is False for p in pairs):
+            confirmed_failure = True
+            for pair in pairs:
+                add_issue(pair, "The matched task showed no skill reuse; inspect the task and its trace.")
+    for metric in ("tokens", "calls"):
+        if any(totals[a][metric] is None for a in totals) or totals["skill"][metric] < totals["direct"][metric]:
+            continue
+        reasons.append(f"Aggregate {metric} did not decrease")
+        if not all(p[a].get("calls", 0) and p[a].get("calls", 0) > 0 for p in pairs for a in ("direct", "skill")):
+            continue
+        confirmed_failure = True
+        for pair in pairs:
+            direct, skill = pair["direct"], pair["skill"]
+            if skill[metric] >= direct[metric] and _evidence(direct):
+                add_issue(pair, f"Inspect the extra or unreduced {metric} in this pair.",
+                          paired_cost={"metric": metric, "direct": direct[metric],
+                            "skill": skill[metric], "total_direct": totals["direct"][metric],
+                            "total_skill": totals["skill"][metric]},
+                          evidence_dirs={k: pair[k].get("evidence_dir") for k in ("direct", "skill")})
+    if confirmed_failure and issues:
+        decision = "revise"
+    elif pending:
         decision = "pending"
     elif not reasons:
         decision = "admit"
@@ -109,7 +153,7 @@ def _review(pairs):
         decision = "revise"
     else:
         decision = "reject"
-    return {"decision": decision, "reasons": reasons, "issues": issues, "totals": totals,
+    return {"decision": decision, "pending_evidence": pending, "reasons": reasons, "issues": issues, "totals": totals,
             "pairs": pairs}
 
 
@@ -196,11 +240,15 @@ def validate(candidate, tasks, *, actor, revise, settings, out, library, max_rev
         if _files(skill) != version:
             raise ValueError("Executor modified the mounted candidate; paired evidence is invalid")
         review = _review(pairs)
-        review.update(version=n, run_dir=str(run))
+        review.update(version=n, run_dir=str(run), candidate_files=version)
         _save(stage / "review.json", review)
         if review["decision"] == "admit":
             review["admitted_path"] = str(_admit(skill, candidate.name, library, version))
-        if review["decision"] != "revise" or revise is None or n == max_revisions:
+        if review["decision"] != "revise":
+            break
+        if revise is None or n == max_revisions:
+            review["decision"] = "pending" if review["pending_evidence"] else "reject"
+            review["reasons"].append("No further candidate revision is available in this run.")
             break
         new_skill = run / f"v{n+1}" / "candidate"
         new_skill.parent.mkdir()

@@ -5,7 +5,8 @@ import json
 from pathlib import Path, PurePosixPath
 import tempfile
 
-from pipeline.build import construct, organize
+from pipeline.build import construct, organize, support_status
+from pipeline.materials import assert_new_task, bind_inputs
 from pipeline.model import Builder, save
 from pipeline.validate import validate
 
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def read(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def rows(data, filename):
@@ -22,6 +23,8 @@ def rows(data, filename):
     items = [json.loads(s) for s in path.read_text(encoding="utf-8-sig").splitlines() if s.strip()]
     if not items:
         raise ValueError(f"{path} is empty")
+    for record in items:
+        record["inputs"] = bind_inputs(record["inputs"], data)
     return items
 
 
@@ -49,9 +52,8 @@ def inspect_data(data):
             if component:
                 components.add(component)
             inputs = entry["inputs"]
-            if not isinstance(inputs, dict) or not all(
-                    material_name(k) and isinstance(v, str) for k, v in inputs.items()):
-                raise ValueError(f"{key}: expected filename-to-text inputs")
+            if not all(material_name(k) for k in inputs):
+                raise ValueError(f"{key}: invalid input filename")
             if file == "sessions.jsonl":
                 turns = entry["turns"]
                 if (not turns or len({t["id"] for t in turns}) != len(turns)
@@ -72,6 +74,7 @@ def candidate_paths(work, key):
 
 def build_all(data, work, settings=None):
     from pipeline.actor import IMAGE, make_actor, native_environment
+    from pipeline.build import InsufficientRecurrence
 
     settings = settings or {"image": IMAGE, "timeout": 1800, "max_calls": 96, "max_io_tokens": 16000000}
     source_file = data / "sessions.jsonl"
@@ -93,12 +96,26 @@ def build_all(data, work, settings=None):
     statuses = {}
     for wf in workflows:
         path, state = candidate_paths(work, wf["id"])
+        reason = support_status(wf, sessions)
+        if reason:
+            save(state, {"id": wf["id"], "status": "insufficient_recurrence", "reason": reason, "alignment": {}})
+            statuses[wf["id"]] = "insufficient_recurrence"
+            continue
         if state.exists() and (path / "SKILL.md").is_file():
             skill = read(state)
+            if skill.get("status") == "insufficient_recurrence" or support_status(wf, sessions, skill):
+                statuses[wf["id"]] = "insufficient_recurrence"
+                continue
         else:
             with tempfile.TemporaryDirectory(dir=work) as scratch:
                 staging = Path(scratch) / wf["id"]
-                skill = construct(wf, sessions, ask, staging, available_tools_and_dependencies=inventory)
+                try:
+                    skill = construct(wf, sessions, ask, staging, available_tools_and_dependencies=inventory)
+                except InsufficientRecurrence as error:
+                    save(state, {"id": wf["id"], "status": "insufficient_recurrence",
+                                 "reason": str(error), "alignment": {}})
+                    statuses[wf["id"]] = "insufficient_recurrence"
+                    continue
                 skill["construction_environment"] = inventory
                 save(state, skill)
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -131,7 +148,42 @@ def source_materials(wf, sessions):
                 t["content"] for t in session["turns"] if t["id"] in used and t["role"] == "user")}
 
 
-def resource_checks(actor, settings, materials, candidate, package, folder):
+def _source_proof(check):
+    """Fingerprint the receipt, each cited evidence file, and the underlying observed artifacts."""
+    from hashlib import file_digest
+    run = check.parent.resolve()
+    receipt = read(check)
+    paths = {check}
+    refs = receipt.get("evidence", [])
+    if not isinstance(refs, list) or not refs:
+        raise ValueError("Source receipt contains no evidence")
+    optional = ["workspace/outputs", "openclaw_transport/session_events.jsonl",
+                "openclaw_transport/skill_reads.json", "openclaw_transport/host_receipt.json"]
+    if (run / "delivery-checks").is_dir() and any(p.is_file() for p in (run / "delivery-checks").rglob("*")):
+        optional.append("delivery-checks")
+    for name in [*refs, *(name for name in optional if (run / name).exists())]:
+        if not isinstance(name, str) or not material_name(name.rstrip("/")):
+            raise ValueError("Unexpected source proof path")
+        path = run / name
+        if path.resolve() != path or not path.exists():
+            raise ValueError(f"Missing or redirected source proof: {name}")
+        children = list(path.rglob("*")) if path.is_dir() else [path]
+        if any(p.resolve() != p for p in children):
+            raise ValueError("Source proof contains a redirected path")
+        observed = [p for p in children if p.is_file()]
+        if not observed:
+            raise ValueError(f"Source evidence directory is empty: {name}")
+        paths.update(observed)
+    proofs = {}
+    for path in sorted(paths):
+        with path.open("rb") as stream:
+            proofs[path.relative_to(run).as_posix()] = file_digest(stream, "sha256").hexdigest()
+    return proofs
+
+
+def resource_checks(actor, settings, materials, candidate, package, folder, *, relative_to=None):
+    import os
+    relative_to = Path(relative_to or folder).resolve()
     receipts = []
     source_ids = {r["session_id"] for records in package["alignment"].values() for r in records}
     for index, item in enumerate(materials):
@@ -156,11 +208,17 @@ def resource_checks(actor, settings, materials, candidate, package, folder):
             receipt = {"execution_error": str(error), "delivery_passed": None, "reused": None,
                        "resource_valid": None, "usage_complete": False}
         save(run / "check.json", receipt)
-        receipts.append({"material": item["id"], "receipt": receipt, "path": str(run / "check.json")})
+        check = (run / "check.json").resolve()
+        try:
+            proofs = _source_proof(check)
+        except (OSError, ValueError):
+            proofs = {}
+        receipts.append({"material": item["id"], "receipt": receipt, "inputs": _source_input_view(item),
+                         "path": Path(os.path.relpath(check, relative_to)).as_posix(), "sha256": proofs})
     passed = bool(receipts) and all(r["receipt"].get("delivery_passed") is True
                                     and r["receipt"].get("resource_valid") is True
                                     and r["receipt"].get("reused") is True
-                                    and r["receipt"].get("evidence") for r in receipts)
+                                    and r["sha256"] for r in receipts)
     failed = any(row["receipt"].get(k) is False for row in receipts
                  for k in ("delivery_passed", "resource_valid", "reused"))
     return {"status": "passed" if passed else "failed" if failed else "pending",
@@ -168,31 +226,54 @@ def resource_checks(actor, settings, materials, candidate, package, folder):
             "evidence": [r["path"] for r in receipts], "checks": receipts}
 
 
+def _source_input_view(item):
+    from pipeline.build import _material_view
+    return {"prompt": item["prompt"], "inputs": _material_view(item["inputs"])}
+
+
 def check_version(actor, settings, inventory, materials, candidate, package, state, folder):
     """Bind actual checks to the skill bytes, source materials and executor."""
     files = {p.relative_to(candidate).as_posix(): sha256(p.read_bytes()).hexdigest()
              for p in sorted(candidate.rglob("*")) if p.is_file()}
-    binding = {"files": files, "environment": inventory, "budget": settings, "materials": materials}
+    import os
+    binding = {"files": files, "environment": inventory, "budget": settings, "materials": materials,
+               "source_check_version": 2}
     digest = sha256(json.dumps(binding, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     old = package.get("resource_check", {})
-    if old.get("binding") == digest and old.get("checks_passed") and all(
-            Path(p).is_file() for p in old.get("evidence", [])) and old.get("evidence"):
-        return old
+    base = Path(state).resolve().parent
+    scope = Path(os.path.commonpath([base, Path(folder).resolve()]))
+    def with_locations(result):
+        return {**result, "checks": [dict(row, evidence_dir=str((base / row["path"]).resolve().parent))
+                                    for row in result.get("checks", [])]}
+    if old.get("binding") == digest and old.get("checks_passed") is True and old.get("checks"):
+        try:
+            verified = True
+            for row in old["checks"]:
+                check = (base / row["path"]).resolve()
+                if (not check.is_relative_to(scope) or check.name != "check.json" or
+                        not row.get("sha256") or _source_proof(check) != row["sha256"] or read(check) != row["receipt"]):
+                    verified = False
+                    break
+            if verified:
+                return with_locations(old)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     if inventory.get("available") is True:
         folder.mkdir(parents=True, exist_ok=True)
         attempt = Path(tempfile.mkdtemp(dir=folder, prefix="attempt-")).resolve()
-        result = resource_checks(actor, settings, materials, candidate, package, attempt)
+        result = resource_checks(actor, settings, materials, candidate, package, attempt, relative_to=base)
     else:
         result = {"status": "pending", "checks_passed": None, "evidence": [], "checks": [],
                   "reason": "Native executor unavailable", "environment": inventory}
     result["binding"] = digest
     package["resource_check"] = result
     save(state, package)
-    return result
+    return with_locations(result)
 
 
 def validate_all(data, work, settings, revision_limit):
     from pipeline.actor import make_actor, native_environment
+    from pipeline.library import freeze_admissions, publish
 
     sessions = rows(data, "sessions.jsonl")
     pool = rows(data, "heldout.jsonl")
@@ -211,14 +292,27 @@ def validate_all(data, work, settings, revision_limit):
     actor = make_actor(ask)
     inventory = native_environment(settings)
     decisions = {}
+    admissions = []
     for wf in registry["workflows"]:
         key = wf["id"]
         trial_dir = jobs / key
         trial_dir.mkdir()
         candidate, state = candidate_paths(work, key)
+        insufficient = support_status(wf, sessions)
+        if insufficient:
+            decisions[key] = "insufficient_recurrence"
+            save(trial_dir / "support.json", {"reason": insufficient})
+            save(jobs / "decisions.json", decisions)
+            continue
         if not state.is_file():
             raise ValueError("Run build with the current M2/M3 contracts before validating")
         package = read(state)
+        insufficient = support_status(wf, sessions, package)
+        if insufficient:
+            decisions[key] = "insufficient_recurrence"
+            save(trial_dir / "support.json", {"reason": insufficient})
+            save(jobs / "decisions.json", decisions)
+            continue
         tasks = []
         sources = list(source_materials(wf, sessions))
         rechecks = 0
@@ -256,25 +350,49 @@ def validate_all(data, work, settings, revision_limit):
                               out=trial_dir / "pairs", library=work / "library",
                               max_revisions=revision_limit-rechecks)
             if review["decision"] == "admit":
-                from pipeline.library import publish
-                publish(work / "library", Path(review["admitted_path"]), Path(review["run_dir"]) / "decision.json")
+                decision_path = Path(review["run_dir"]) / "decision.json"
+                publish(work / "library", Path(review["admitted_path"]), decision_path)
+                admissions.append(decision_path)
             decisions[key] = review["decision"]
         else:
             decisions[key] = "source_check_incomplete_or_failed"
         save(jobs / "decisions.json", decisions)
-    return {"decisions": decisions, "records": str(jobs)}
+    snapshot = (jobs / "library").resolve()
+    freeze_admissions(admissions, snapshot)
+    save(work / "latest-validation.json", {"library": snapshot.relative_to(work.resolve()).as_posix()})
+    return {"decisions": decisions, "records": str(jobs), "library": str(snapshot)}
+
+
+def require_native(settings):
+    from pipeline.actor import native_environment
+    from pipeline.doctor import diagnose
+
+    inventory = native_environment(settings)
+    if not inventory["available"]:
+        checks = diagnose(settings, inventory)["diagnostics"]
+        problems = ", ".join(f"{key}={value}" for key, value in checks.items() if value != "ready")
+        raise RuntimeError(f"OpenClaw unavailable ({problems}). See openclaw/README.md.")
+    return inventory
 
 
 def run_downstream(args, settings):
-    from pipeline.actor import make_actor, native_environment
+    from pipeline.actor import make_actor
     from pipeline.library import recover, run, scan
 
     if args.examples and args.library is not None:
         raise ValueError("--examples selects the bundled demonstration library. Choose one library source.")
-    location = ROOT / "examples" / "skills" if args.examples else (
-        args.library if args.library is not None else args.work / "library")
-    if not args.examples and args.library is None and (args.command == "list-skills" or args.arm != "direct"):
-        recover(args.work, location)
+    if args.examples:
+        location = ROOT / "examples" / "skills"
+    elif args.library is not None:
+        location = args.library
+    elif (args.work / "latest-validation.json").is_file():
+        location = (args.work / read(args.work / "latest-validation.json")["library"]).resolve()
+        if not location.is_relative_to(args.work.resolve()) or not location.is_dir():
+            raise ValueError("Latest validation references a missing or external library")
+    else:
+        location = args.work / "library"
+        if args.command == "list-skills" or args.arm != "direct":
+            recover(args.work, location)
     if args.command == "list-skills":
         return {"library": str(location.resolve()), "scope": "demonstration" if args.examples else "admitted",
                 "skills": sorted(scan(location, demonstration=args.examples))}
@@ -285,6 +403,12 @@ def run_downstream(args, settings):
     if args.task_json:
         task = read(args.task_json)
         task.setdefault("split", "deployment")
+        task["inputs"] = bind_inputs(task["inputs"], args.task_json.resolve().parent)
+        if args.examples:
+            reserved = rows(ROOT / "data", "test.jsonl")
+            if args.data.resolve() != (ROOT / "data").resolve():
+                reserved.extend(rows(args.data, "test.jsonl"))
+            assert_new_task(task, reserved)
         tasks = [task]
     else:
         tasks = rows(args.data, "test.jsonl")
@@ -299,9 +423,7 @@ def run_downstream(args, settings):
         if not location.is_dir():
             raise ValueError(f"Library directory does not exist: {location}. Select --library or run validate.")
         scan(location, demonstration=args.examples)
-    environment = native_environment(settings)
-    if not environment["available"]:
-        raise RuntimeError("OpenClaw executor is unavailable. Run 'python sgwgrc.py doctor' and consult openclaw/README.md.")
+    environment = require_native(settings)
     args.work.mkdir(parents=True, exist_ok=True)
     job = Path(tempfile.mkdtemp(prefix="downstream-", dir=args.work)).resolve()
     save(job / "environment.json", environment)
@@ -310,7 +432,8 @@ def run_downstream(args, settings):
                  out=job / "execution", arms=arms)
     if args.score:
         from pipeline.score import score_run
-        result["quality"] = score_run(Path(result["run_dir"]), args.data / "rubrics.jsonl")
+        result["quality"] = score_run(Path(result["run_dir"]), args.data / "rubrics.jsonl",
+                                      observations=args.observations)
     return result
 
 
@@ -332,6 +455,8 @@ def main():
     parser.add_argument("--arm", choices=["direct", "skill", "both"], default="both")
     parser.add_argument("--score", action="store_true",
                         help="Apply the frozen item-level rubrics to anonymized formal test outputs")
+    parser.add_argument("--observations", type=Path,
+                        help="Additional hash-bound independent inspections for --score")
     args = parser.parse_args()
     if args.examples and args.command not in ("list-skills", "run"):
         parser.error("--examples is for list-skills or run --task-json")
@@ -339,6 +464,8 @@ def main():
         parser.error("--score uses the published rubrics and frozen test tasks with run or pipeline")
     if args.score and not (args.data / "rubrics.jsonl").is_file():
         parser.error("--score requires rubrics.jsonl in the selected data directory")
+    if args.observations and not args.score:
+        parser.error("--observations requires --score")
     from pipeline.actor import IMAGE
     settings = {"image": args.image or IMAGE, "timeout": args.timeout, "max_calls": args.max_calls,
                 "max_io_tokens": args.max_io_tokens}
@@ -348,17 +475,17 @@ def main():
         result = inspect_data(args.data)
     elif args.command == "doctor":
         from pipeline.actor import native_environment
-        result = native_environment(settings)
+        from pipeline.doctor import diagnose
+        result = diagnose(settings, native_environment(settings))
     elif args.command in ("list-skills", "run"):
         result = run_downstream(args, settings)
     elif args.command == "pipeline":
-        from pipeline.actor import native_environment
         if args.library is not None:
             parser.error("pipeline uses skills admitted under --work. Use run --library for an existing library.")
-        if not native_environment(settings)["available"]:
-            parser.error("Configure the model profile and OpenClaw image first. Run 'python sgwgrc.py doctor'.")
+        require_native(settings)
         result = {"dataset": inspect_data(args.data), "construction": build_all(args.data, args.work, settings)}
         result["validation"] = validate_all(args.data, args.work, settings, args.revisions)
+        args.library = Path(result["validation"]["library"])
         result["downstream"] = run_downstream(args, settings)
     elif args.command == "build":
         result = build_all(args.data, args.work, settings)

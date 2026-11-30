@@ -99,6 +99,10 @@ def _extract(stream, names, destination):
             or record.get("expected_files") != 154 or record.get("actual_files") != 154
             or len(expected) != 154 or len({p.split("/")[0] for p in expected}) != 29):
         raise ValueError("Invalid original 29-skill / 154-file admission inventory")
+    catalog_digest = sha256(catalog).hexdigest()
+    archive_record = Path(".admissions") / catalog_digest / "catalog.json"
+    (destination / archive_record).parent.mkdir(parents=True, exist_ok=True)
+    (destination / archive_record).write_bytes(catalog)
     entries = {}
     for name, actual in files.items():
         subset = {p[len(name)+1:]: v for p, v in expected.items() if p.startswith(name + "/")}
@@ -106,7 +110,8 @@ def _extract(stream, names, destination):
             raise ValueError(f"Missing/unverified historical retained package: {name}")
         entries[name] = {"kind": "historical", "files": actual, "source": {
             "decision": "retained", "url": f"{REPO}/blob/{RELEASE}/package_manifest.json",
-            "record": f"{CATALOG}#{name}", "record_sha256": sha256(catalog).hexdigest()}}
+            "record": f"{CATALOG}#{name}", "record_sha256": catalog_digest,
+            "record_file": archive_record.as_posix()}}
     return {"version": 1, "skills": entries}
 
 

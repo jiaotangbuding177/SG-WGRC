@@ -36,10 +36,13 @@ The repository includes the OpenClaw adapter and its request meter. The executor
 ```sh
 python sgwgrc.py inspect
 python sgwgrc.py list-skills --examples
+python -B examples/replay.py
 python -B -m unittest discover -s tests -v
 ```
 
 The example library contains the contract-clause candidate built and revised with two construction sessions. Its registered snapshot includes the actual `SKILL.md`, the paragraph locator, the decision template and their hashes. Its paired native cost measurements are pending. It is available for demonstration on new requests. Formal runs use admitted skills. [Example package](examples/skills/wf-001) · [Example provenance](examples/skills/registry.json)
+
+The offline replay feeds nine archived Codex answers to the current builder, verifies the initial and revised files against the original hashes, and executes the regenerated locator on the two source excerpts and the revision-triggering excerpt. The expected matches are paragraphs 4, 2 and 3. Use `python -B examples/replay.py --output ../contract-replay` to retain the generated packages and check outputs. The archive covers construction and revision. Admission still requires separately measured OpenClaw trials. [Replay records](examples/contract_replay.json)
 
 ### Connect OpenClaw and the model
 
@@ -63,7 +66,7 @@ In PowerShell, set `$env:SGWGRC_MODEL_CONFIG = 'C:\private\model.json'`. On Linu
 python sgwgrc.py doctor --image sgwgrc/openclaw:2026.9.5-compatible
 ```
 
-`available: true` confirms that the runtime, image, tools probe and local configuration are ready. The first model dispatch checks the provider connection.
+`available: true` confirms that the runtime, image, tools probe and local configuration are ready. The first model dispatch checks the provider connection. If the probe fails, `diagnostics` separates Docker access, image availability, model profile and container tools. On Windows, a running Docker Desktop window and `docker=permission_denied` can coexist. Run `docker version --format "{{.Server.Version}}"` in the same terminal that will launch SG-WGRC to test its access to the engine.
 
 ### Build, validate, publish and use skills
 
@@ -82,7 +85,7 @@ python sgwgrc.py list-skills --work ../sgwgrc-runs
 python sgwgrc.py run --work ../sgwgrc-runs --image sgwgrc/openclaw:2026.9.5-compatible --task-id T0082 --arm both
 ```
 
-Build writes the workflow groups, full M2 evidence matrix, candidate packages and source-material checks. Validation selects independent evolution trials, compares direct and skill-assisted workspaces and records decisions. An admission registers the exact version and file hashes in `WORK/library/registry.json`. A small dataset can yield zero admissions. In that case the library arm runs with an empty skill catalog.
+Build writes the workflow groups, full M2 evidence matrix, candidate packages and source-material checks. Recurrence requires execution evidence from at least two historical sessions. Groups with insufficient evidence are recorded for later review. Validation compares direct and skill-assisted runs on matching evolution tasks. A measured cost overrun triggers a paired diagnosis, with the triggering task and observed results supplied to revision. The latest completed validation points to its own frozen library, including an empty library when it admitted no candidates. The one-command experiment uses precisely that snapshot. Each admitted package carries its decision and file hashes. You can explicitly select the deployment library accumulated across runs with `--library ../sgwgrc-runs/library`.
 
 ### Use a skill on a new task
 
@@ -92,7 +95,7 @@ The repository includes a new illustrative task with two versions of a contract 
 python sgwgrc.py run --examples --task-json examples/request.json --arm skill --image sgwgrc/openclaw:2026.9.5-compatible
 ```
 
-To use your admitted library, substitute `--library /path/to/library` for `--examples`, or use `--work ../sgwgrc-runs` to select the admissions from that workspace. A new task JSON contains `id`, `prompt`, a filename-to-text `inputs` map and a `deliverables` list. The published case illustrates the schema. [Example request](examples/request.json)
+To use your admitted library, substitute `--library /path/to/library` for `--examples`, or use `--work ../sgwgrc-runs` to select the latest validation there. A new task JSON contains `id`, `prompt`, `inputs` and `deliverables`. The native actor receives the required output filenames even when the prompt omits them. For text, use a literal UTF-8 string. For original DOCX, PDF and other binary files, map the input name to `{"file":"attachments/source.docx","sha256":"<64 hex characters>"}`. File references resolve relative to the task JSON or dataset directory. Both arms receive identical verified bytes. Run `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux to obtain the digest. [Example request](examples/request.json)
 
 ### Reuse historical retained skills
 
@@ -106,11 +109,13 @@ python sgwgrc.py run --library ../historical-library --task-id T0082 --arm both 
 
 ### Read the run evidence
 
-Each downstream run freezes the verified packages, mounts them under `/workspace/skills/` and lets the OpenClaw agent select relevant skills through its native catalog. Its first model request, read events and tool results provide distinct evidence of visibility, full reading and successful resource use. A workflow reuse verdict also needs a subsequent action grounded in the workflow. Each receipt links to the delivered files and reports usage coverage. `results.json` aggregates delivery, calls and tokens per arm. Missing measurements stay unknown. [Library and downstream runner](pipeline/library.py) · [Native actor and evidence review](pipeline/actor.py)
+Each downstream run freezes the verified packages, mounts them under `/workspace/skills/` and lets OpenClaw select skills through its native catalog. Reuse requires a full skill read and evidence of subsequent adoption in the same session. Opening a template alone does not establish adoption. The relay counts the catalog in the first request whenever OpenClaw includes it, even if no skill is subsequently read. Execution receipts preserve known costs before post-execution review. Each receipt links to delivered files and their reader checks. `results.json` aggregates delivery, calls and tokens per arm with coverage. [Library and downstream runner](pipeline/library.py) · [Native actor and evidence review](pipeline/actor.py)
 
 For item-level quality on a frozen test task, append `--score` to either `run` or `pipeline`. The judge reads anonymized deliverables against the same frozen criteria across arms. Quality is computed separately from delivery success. Judge calls are recorded separately from execution costs. [Rubrics](data/rubrics.jsonl) · [Scorer](pipeline/score.py)
 
-Visual and interactive criteria require inspection of the artifact. To include independent inspection evidence after a run, pass the execution directory and the observation file to the scorer. The CLI help lists the observation fields. A required item without evidence leaves the dimension and overall Q unresolved.
+Visual and interactive criteria require inspection of the artifact. The scorer consumes inspections bound to the actual delivered bytes. Where the necessary reader is available, the offline reader container can render documents, inspect a browser or import a calendar. Additional independent observations can be supplied to `run --score --observations FILE` or to the standalone scorer. A required item without sufficient evidence leaves the dimension and overall Q unresolved. For a rubric that explicitly compares two files, a confirmed missing side earns zero on that comparison and the original item weight remains in place.
+
+The default judge receives text. If your quality judge accepts images, set `SGWGRC_JUDGE_VISION=1` to send the captured pages and browser screenshots to that judge. An image that the judge never received cannot substantiate a visual rating. Reader and judge work takes place after the business episode and is recorded separately from its model usage.
 
 ```sh
 python -m pipeline.score --run /path/to/execution/test-RUN --rubrics data/rubrics.jsonl --observations /path/to/observations.json

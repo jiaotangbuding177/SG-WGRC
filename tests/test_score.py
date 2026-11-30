@@ -62,10 +62,10 @@ class ScoreTests(unittest.TestCase):
                     packets.append(packet)
                     judgments = []
                     for rule in packet["rubric"]["items"]:
-                        key = next(k for k, v in packet["evidence"].items()
-                                   if v["file"] in rule["deliverables"] and v["mode"] == "text")
+                        keys = [k for k, v in packet["evidence"].items()
+                                if v["file"] in rule["deliverables"] and v["mode"] == "text"]
                         judgments.append({"item_id": rule["item_id"], "score": 1, "reason": "Fixture only",
-                                          "citations": [{"id": key, "quote": "fixture", "locator": "line 1"}]})
+                                          "citations": [{"id": k, "quote": "fixture", "locator": "line 1"} for k in keys]})
                     return {"items": judgments}
                 return ask
 
@@ -80,3 +80,14 @@ class ScoreTests(unittest.TestCase):
                 self.assertEqual(record["unknown_items"], 1)
                 checks = Path(result["directory"]) / record["case"] / "check" / "scores.json"
                 self.assertTrue(checks.is_file())
+
+    def test_cross_artifact_rule(self):
+        item = {"item_id": "x", "deliverables": ["one", "two"], "evidence_modes": ["output_text"],
+                "canonical_artifact_dependency": {"mode": "EXPLICIT_ALL_REQUIRED_COMPARISON",
+                                                   "required_deliverables": ["one", "two"]}}
+        packet = {"evidence": {"A": {"file": "one", "text": "value", "mode": "text"}}}
+        positive = {"reason": "Both sides agree", "score": 1,
+                    "citations": [{"id":"A", "locator":"1", "quote":"value"}]}
+        for side, expected in (("absent",0),("unavailable",None),("present",None)):
+            result = _assess(item, positive, packet, {"one":"present", "two":side})
+            self.assertEqual(result["score"],expected)

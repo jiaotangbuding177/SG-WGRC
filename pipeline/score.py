@@ -14,6 +14,7 @@ import argparse
 from fractions import Fraction
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -21,6 +22,7 @@ import tempfile
 import zipfile
 
 from .actor import _text_view
+from .delivery import inspect_deliverables
 from .model import Builder, save
 
 
@@ -36,6 +38,9 @@ otherwise insufficient, choose null. Never infer behavior from source code or
 layout from extracted text. An inventory establishes presence/absence only.
 Use an actual inspected view for visual or functional claims. Never infer the
 method or score from task success. Report incidental disclosure if observed.
+Rendered geometry describes only the fields actually measured. It does not
+establish absence of occlusion, glyph defects or visual contradictions. Pixels
+are visible only when an image is explicitly attached to this review.
 Return {"items":[{"item_id":"...", "score":null, "reason":"...",
  "citations":[{"id":"exact evidence key","locator":"precise location",
  "quote":"verbatim text from that evidence"}],"defect_ids":[]}]}.
@@ -74,13 +79,14 @@ def _inspectors(path, out):
         if row["mode"] not in {"visual", "functional"} or not all(isinstance(row.get(k), str) and row[k].strip()
                 for k in ("finding", "locator", "tool", "inspector", "artifact_sha256", "view_sha256")):
             raise ValueError("Incomplete external inspection")
-        view = _under(path.parent, row["view_file"])
-        if _sha(view.read_bytes()) != row["view_sha256"]:
-            raise ValueError("Inspector view SHA-256 mismatch")
-        out.mkdir(parents=True, exist_ok=True)
-        destination = out / row["view_sha256"]
-        if not destination.exists():
-            shutil.copyfile(view, destination)
+        for entry in (row, *row.get("raster_views", [])):
+            view = _under(path.parent, entry["view_file"])
+            if _sha(view.read_bytes()) != entry["view_sha256"]:
+                raise ValueError("Inspector view SHA-256 mismatch")
+            out.mkdir(parents=True, exist_ok=True)
+            destination = out / entry["view_sha256"]
+            if not destination.exists():
+                shutil.copyfile(view, destination)
     return rows
 
 
@@ -130,9 +136,11 @@ def _packet(task, rubric, case, record, observations):
                     state = "unavailable"
                 for j, obs in enumerate(observations):
                     if obs["artifact_sha256"] == digest:
+                        state = "present"
                         catalog[f"{evidence_id}-{j+1}"] = {
                             "file": name, "mode": obs["mode"], "text": obs["finding"], "locator": obs["locator"],
-                            "inspector": obs["inspector"], "tool": obs["tool"], "view_sha256": obs["view_sha256"]}
+                            "inspector": obs["inspector"], "tool": obs["tool"], "view_sha256": obs["view_sha256"],
+                            "raster_sha256": [v["view_sha256"] for v in obs.get("raster_views", [])]}
         states[name] = state
         catalog["inventory:" + name] = {"file": name, "mode": "inventory", "text": state}
     if response.is_file():
@@ -144,11 +152,49 @@ def _packet(task, rubric, case, record, observations):
             "evidence": catalog}, states
 
 
+def _attach_visual_evidence(packet, views):
+    """Select whole sets of artifact pages that fit the model-call limit."""
+    images = []
+    remaining = 5 * 1024 * 1024
+    catalog = packet["evidence"]
+    for key, observed in list(catalog.items()):
+        digests = observed.get("raster_sha256", [])
+        if not digests or len(images) + len(digests) > 12:
+            continue
+        files = [views / digest for digest in digests]
+        size = sum(path.stat().st_size for path in files)
+        if size > remaining:
+            continue
+        raw = [path.read_bytes() for path in files]
+        if any(not data.startswith(b"\x89PNG\r\n\x1a\n") for data in raw):
+            continue
+        remaining -= size
+        for page, data in enumerate(raw, 1):
+            ref = f"{key}-image{page}"
+            label = f"Rendered {observed['file']} view {page} of {len(files)}"
+            catalog[ref] = {"file": observed["file"], "mode":"visual", "text":label,
+                            "raster_sha256_observed":digests[page-1]}
+            images.append((f"{ref} {label}", data))
+    return images
+
+
 def _assess(item, raw, packet, states):
     catalog = packet["evidence"]
     files = set(item["deliverables"])
     def pending(reason):
         return {"item_id": item["item_id"], "score": None, "reason": reason, "citations": []}
+    dependency = item.get("canonical_artifact_dependency") or {}
+    required = set(dependency.get("required_deliverables", [])) if (
+        dependency.get("mode") == "EXPLICIT_ALL_REQUIRED_COMPARISON") else set()
+    if required:
+        missing = sorted(name for name in required if states.get(name) == "absent")
+        if missing:
+            return {"item_id": item["item_id"], "score": 0,
+                    "reason": "The frozen comparison rule assigns zero when any required side is confirmed absent.",
+                    "citations": [{"id": "inventory:" + name, "locator": name, "quote": "absent"} for name in missing],
+                    "defect_ids": []}
+        if any(states.get(name) != "present" for name in required):
+            return pending("Required comparison-side evidence is unavailable")
     if not isinstance(raw, dict) or not isinstance(raw.get("reason"), str) or not raw["reason"].strip():
         return pending("Judge did not supply an item judgment and reason")
     score, refs = raw.get("score"), raw.get("citations")
@@ -167,14 +213,20 @@ def _assess(item, raw, packet, states):
         if view.get("file") in files:
             cited.append(view)
     absent = files and all(states[f] == "absent" for f in files)
+    if required and not required <= {v["file"] for v in cited if v["mode"] != "inventory"}:
+        return pending("Explicit cross-artifact comparison requires content evidence from every required side")
     if absent and score != 0:
         return pending("Dependent content is absent; positive credit unsupported")
     has_absence = any(v["mode"] == "inventory" and v["text"] == "absent" for v in cited)
     if not (score == 0 and has_absence and absent):
-        required = set(item["evidence_modes"]) & {"visual", "functional"}
+        required_modes = set(item["evidence_modes"]) & {"visual", "functional"}
         modes = {v["mode"] for v in cited}
-        if not modes.intersection({"text", "visual", "functional"}) or not required <= modes:
+        if not modes.intersection({"text", "visual", "functional"}) or not required_modes <= modes:
             return pending("Missing artifact content or required inspected visual/functional evidence")
+        if "visual" in required_modes and item.get("dimension") == "D5":
+            visuals = [v for v in cited if v["mode"] == "visual"]
+            if not any(v.get("inspector") != "sgwgrc-independent-reader" for v in visuals):
+                return pending("Full presentation requires viewed pixels or an independent visual inspection; measured geometry alone is insufficient")
     return {"item_id": item["item_id"], "score": score, "reason": raw["reason"],
             "citations": refs, "defect_ids": raw.get("defect_ids", [])}
 
@@ -201,8 +253,14 @@ def score_run(run_dir, rubrics, *, judge_factory=Builder, observations=None):
     root, rubric_path = Path(run_dir).resolve(), Path(rubrics).resolve()
     frozen = {r["task_id"]: r for r in _rows(rubric_path)}
     originals = {r["id"]: r for r in _rows(rubric_path.with_name("test.jsonl"))}
-    tasks = {r["id"]: r for r in _read(root / "protocol.json")["tasks"]}
+    protocol = _read(root / "protocol.json")
+    tasks = {r["id"]: r for r in protocol["tasks"]}
     jobs = list(_read(root / "results.json")["results"])
+    keys = [(job["task_id"], job["arm"]) for job in jobs]
+    if (len(keys) != len(set(keys)) or any(arm not in ("direct", "skill") for _, arm in keys)
+            or any(arm not in ("direct", "skill") for arm in protocol.get("arms", []))
+            or any(t.get("split") != "test" for t in tasks.values())):
+        raise ValueError("Formal scoring requires unique frozen test runs with a direct or admitted-library arm")
     secrets.SystemRandom().shuffle(jobs)
     out = Path(tempfile.mkdtemp(prefix="quality-", dir=root))
     inspections = _inspectors(observations, out / "inspected-views")
@@ -224,12 +282,23 @@ def score_run(run_dir, rubrics, *, judge_factory=Builder, observations=None):
             raise ValueError("Mismatched case result")
         blind = secrets.token_hex(8)
         case = out / blind
-        packet, states = _packet(task, rubric, path.parent, record, inspections)
+        native = path.parent / "delivery-checks" / "observations.json"
+        if not native.is_file():
+            # Historical runs can be rescored. Without an independently obtained native
+            # report, use host readers and accept additional verified manual observations.
+            local = case / "artifact-checks"
+            inspect_deliverables(task, path.parent / "workspace", evidence_dir=local)
+            native = local / "observations.json"
+        observations_for_case = inspections + _inspectors(native, out / "inspected-views")
+        packet, states = _packet(task, rubric, path.parent, record, observations_for_case)
+        images = (_attach_visual_evidence(packet, out / "inspected-views")
+                  if os.environ.get("SGWGRC_JUDGE_VISION") == "1" else [])
         save(case / "packet.json", packet)
         for phase in ("draft", "check"):
             judge = judge_factory(case / phase / "model")
             try:
-                response = judge("quality", PROMPT, packet)
+                response = (judge("quality", PROMPT, packet, images=images) if images
+                            else judge("quality", PROMPT, packet))
                 judgments = response["items"]
                 if not isinstance(judgments, list) or not all(isinstance(r, dict) for r in judgments):
                     raise ValueError("Malformed item list")

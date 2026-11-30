@@ -6,13 +6,13 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 
 from .model import save
-from .validate import _files
+from .validate import _files, failed_execution
 
 
 def _read(path):
@@ -37,6 +37,73 @@ def _package(root, name):
     return path
 
 
+def _decision_entry(package, decision_path):
+    decision_path = Path(decision_path).resolve()
+    decision = _read(decision_path)
+    if (decision_path.name != "decision.json" or decision.get("decision") != "admit"
+            or Path(decision["admitted_path"]).resolve() != package
+            or type(decision.get("version")) is not int or decision["version"] < 0):
+        raise ValueError("The final decision must admit this exact package")
+    files = _read(decision_path.parent / f"v{decision['version']}" / "files.json")
+    if _files(_package(package.parent, package.name)) != files or decision.get("candidate_files", files) != files:
+        raise ValueError("Package differs from the reviewed version")
+    name_match = re.search(r"(?m)^name:\s*([\w-]+)\s*$",
+                           (package / "SKILL.md").read_text(encoding="utf-8-sig"))
+    return {"kind": "validated", "native_name": name_match.group(1) if name_match else package.name,
+            "source": {"decision": "admit", "decision_sha256": sha256(decision_path.read_bytes()).hexdigest(),
+                       "version": decision["version"], "decision_file": str(decision_path)}, "files": files}
+
+
+def _proof(root, name, entry):
+    """Resolve the original evidence and verify it against this exact package."""
+    source = entry["source"]
+    if entry["kind"] == "validated":
+        path = (root / source["decision_file"]).resolve()
+        digest = source["decision_sha256"]
+    else:
+        if not source.get("record_file"):
+            raise ValueError("Original retained catalog missing. Re-import this library from the frozen WRD release.")
+        path = (root / source["record_file"]).resolve()
+        digest = source.get("record_sha256")
+    if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"Admission evidence missing or changed for {name}")
+    record = _read(path)
+    if entry["kind"] == "historical":
+        files = {p[len(name)+1:]: v for p, v in record["sha256"].items() if p.startswith(name + "/")}
+        if not record.get("matches_original_manifest") or files != entry["files"]:
+            raise ValueError(f"Historical catalog disagrees with {name}")
+    else:
+        if (record.get("decision") != "admit" or record.get("version") != source["version"]
+                or PureWindowsPath(record["admitted_path"]).name != name):
+            raise ValueError(f"Admission decision disagrees with {name}")
+        manifest = record.get("candidate_files")
+        if manifest is None:
+            # Registries created before decisions embedded package hashes.
+            manifest = _read(path.parent / f"v{source['version']}" / "files.json")
+        if manifest != entry["files"]:
+            raise ValueError(f"Admission file list disagrees with {name}")
+    return path
+
+
+def _copy_proof(original, target, name, entry):
+    if entry["kind"] == "demonstration":
+        return
+    path = _proof(original, name, entry)
+    source = entry["source"]
+    historical = entry["kind"] == "historical"
+    digest = source["record_sha256" if historical else "decision_sha256"]
+    relative = Path(".admissions") / digest / ("catalog.json" if historical else "decision.json")
+    dest = target / relative
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if path != dest and not dest.is_file():
+        shutil.copyfile(path, dest)
+    if sha256(dest.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"Stored admission evidence changed for {name}")
+    if not historical and "candidate_files" not in _read(path):
+        save(dest.parent / f"v{source['version']}" / "files.json", entry["files"])
+    source["record_file" if historical else "decision_file"] = relative.as_posix()
+
+
 def _admission(entry, demonstration):
     source = entry.get("source", {})
     if demonstration:
@@ -58,14 +125,20 @@ def _admission(entry, demonstration):
 def scan(library, *, demonstration=False):
     """Return active, hash-verified packages in the registry; ignore unregistered folders."""
     root = Path(library).resolve()
+    return _scan(root, _registry(root), demonstration)
+
+
+def _scan(root, registry, demonstration):
     skills = {}
-    for name, entry in _registry(root)["skills"].items():
+    for name, entry in registry["skills"].items():
         _admission(entry, demonstration)
         if entry.get("active", True) is False:
             continue
         path = _package(root, name)
         if _files(path) != entry["files"]:
             raise ValueError(f"Skill differs from its admitted version: {name}")
+        if not demonstration:
+            _proof(root, name, entry)
         skills[name] = path
     return skills
 
@@ -91,29 +164,43 @@ def publish(library, admitted_path, decision_path):
     """Bind a validated package to the exact bytes admitted by a persisted review."""
     root = Path(library).resolve()
     package = Path(admitted_path).resolve()
-    decision_path = Path(decision_path).resolve()
-    decision = _read(decision_path)
-    if (decision_path.name != "decision.json" or decision.get("decision") != "admit"
-            or package.parent != root or Path(decision["admitted_path"]).resolve() != package
-            or type(decision["version"]) is not int or decision["version"] < 0):
-        raise ValueError("The final decision must admit this exact package")
-    files = _read(decision_path.parent / f"v{decision['version']}" / "files.json")
-    if _files(_package(root, package.name)) != files:
-        raise ValueError("Package differs from the reviewed version")
-    name_match = re.search(r"(?m)^name:\s*([\w-]+)\s*$",
-                           (package / "SKILL.md").read_text(encoding="utf-8-sig"))
-    native_name = name_match.group(1) if name_match else package.name
-    source = {"decision": "admit", "decision_sha256": sha256(decision_path.read_bytes()).hexdigest(),
-              "version": decision["version"], "decision_file": os.path.relpath(decision_path, root)}
-    entry = {"kind": "validated", "native_name": native_name, "source": source, "files": files}
+    if package.parent != root:
+        raise ValueError("The admitted package must reside in this library")
+    entry = _decision_entry(package, decision_path)
     with _writer(root):
+        _copy_proof(root, root, package.name, entry)
         registry = _registry(root) if (root / "registry.json").exists() else {"version": 1, "skills": {}}
         for key, existing in registry["skills"].items():
-            if key != package.name and existing.get("native_name", key) == native_name:
+            if key != package.name and existing.get("native_name", key) == entry["native_name"]:
                 existing["active"] = False
         registry["skills"][package.name] = entry
         save(root / "registry.json", registry)
     return registry
+
+
+def freeze_admissions(decision_paths, destination):
+    """Create the formal library for exactly one validation run, including zero admissions."""
+    destination = Path(destination).resolve()
+    if destination.exists():
+        raise FileExistsError(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as temp:
+        target = Path(temp) / "library"
+        target.mkdir()
+        entries, native_names = {}, set()
+        for path in map(Path, decision_paths):
+            package = Path(_read(path)["admitted_path"]).resolve()
+            entry = _decision_entry(package, path)
+            if entry["native_name"] in native_names or package.name in entries:
+                raise ValueError("A validation run selected two versions of one skill")
+            native_names.add(entry["native_name"])
+            _copy_proof(package.parent, target, package.name, entry)
+            shutil.copytree(package, target / package.name)
+            entries[package.name] = entry
+        save(target / "registry.json", {"version": 1, "skills": entries})
+        scan(target)
+        target.rename(destination)
+    return destination
 
 
 def recover(work, library):
@@ -123,6 +210,8 @@ def recover(work, library):
     receipts = sorted(Path(work).glob("validation-*/**/decision.json"),
                       key=lambda path: (path.stat().st_mtime_ns, str(path)))
     for path in receipts:
+        if ".admissions" in path.relative_to(work).parts:
+            continue
         decision = _read(path)
         if decision.get("decision") == "admit":
             package = Path(decision["admitted_path"]).resolve()
@@ -221,8 +310,8 @@ def run(tasks, *, library, actor, settings, out, arms=("direct", "skill")):
         original = Path(library).resolve()
         if output.is_relative_to(original):
             raise ValueError("Place evaluation results outside the frozen skill library")
-        packages = scan(original, demonstration=demo)
         registry = _registry(original)
+        packages = _scan(original, registry, demo)
     output.mkdir(parents=True, exist_ok=True)
     experiment = Path(mkdtemp(dir=output, prefix="test-"))
     frozen = {}
@@ -231,6 +320,8 @@ def run(tasks, *, library, actor, settings, out, arms=("direct", "skill")):
         snapshot.mkdir()
         for name, path in packages.items():
             shutil.copytree(path, snapshot / name)
+            _copy_proof(original, snapshot, name, registry["skills"][name])
+        registry["skills"] = {name: registry["skills"][name] for name in packages}
         save(snapshot / "registry.json", registry)
         frozen = scan(snapshot, demonstration=demo)
     save(experiment / "protocol.json", {"arms": arms, "settings": settings, "tasks": tasks,
@@ -246,8 +337,7 @@ def run(tasks, *, library, actor, settings, out, arms=("direct", "skill")):
                 if not isinstance(receipt, dict):
                     raise ValueError("Expected a JSON object from the task executor")
             except Exception as exc:
-                receipt = {"error": f"{type(exc).__name__}: {exc}", "delivery_passed": None,
-                           "tokens": None, "calls": None, "usage_complete": False}
+                receipt = failed_execution(folder, exc)
             artifacts = _inventory(folder, required[index])
             final = receipt.get("delivery_passed")
             if final is True and any(not r.get("bytes") for r in artifacts):

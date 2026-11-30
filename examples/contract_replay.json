@@ -1,0 +1,517 @@
+{
+  "provenance": {
+    "implementation_commit": "80502ebb1f8a1a0fc0745636267092e77b216c31",
+    "executor": "Codex workspace",
+    "scope": "Archived structured answers from the contract example. The complete revision answer was recorded from a Codex-authored edit to the prior package. No native OpenClaw admission or model cost receipts were recorded for this example."
+  },
+  "source_record_sha256": {
+    "conv_011570125174": "8063e9928b33e35a8399c01f99b5dffd060d7a9dbbf170d924f2e7ec1bc051ae",
+    "conv_f586a09e7356": "777d498c0eda01f87837a27379d9b92bca5860725edcf36c83bf9710381e657f"
+  },
+  "trigger_record_sha256": "c1818ab3c53b28175c95f02a0b32fb5daab287fbf13ae755e631e1d7d1303e0d",
+  "initial_tools": {
+    "interpreter": "3.14.3",
+    "libraries": [
+      "Python standard library"
+    ],
+    "materials": "UTF-8 inlined paragraph excerpts of reconstructed contracts; full DOCX not supplied"
+  },
+  "revision_tools": {
+    "executor": "Codex workspace",
+    "interpreter": "3.14.3",
+    "dependencies": [
+      "Python standard library"
+    ],
+    "tools": [
+      "local file IO",
+      "Python subprocess"
+    ]
+  },
+  "feedback": {
+    "issues": [
+      {
+        "task_id": "conv_ea7acfe1b937",
+        "triggering_input": "4. 使用与接收人  接收方仅为交流目的使用资料；可向有必要知悉的员工、关联方及专业顾问披露，并负责使其承担相应保密义务。关联方名单应向对方说明。",
+        "observed_error": "The previous review said the existing agreement allowed giving the list after disclosure, although it only requires the list to be explained. Timing was not specified. Distinguish express obligations, timing unknown and any proposed amendment."
+      }
+    ]
+  },
+  "package_sha256": {
+    "initial": {
+      "resources/scripts/locate.py": "785c47cf39c16d3ae3134ebe93fc5b3d735468e157227607002e6c5f924e2678",
+      "resources/templates/decision.txt": "213e8e340cb768ad0e855f5d8a02cadf97216db019a6c99eb3b030c124a7bda4",
+      "SKILL.md": "d6d321ec512f453ee03791eb5c591a3600ea8ec9a7878c953996b229ac43a0d5"
+    },
+    "revised": {
+      "resources/scripts/locate.py": "785c47cf39c16d3ae3134ebe93fc5b3d735468e157227607002e6c5f924e2678",
+      "resources/templates/decision.txt": "ed72718ad3ac94f1360e32f5bdd38d202166a831a4a067a0d4c34e1dcb314b8d",
+      "SKILL.md": "17d5aa05ab166c9c1d54adb9e9a35dc2752f11e4cb9ad2278a31588a39b1bf79"
+    }
+  },
+  "resource_checks": [
+    {
+      "source": "conv_011570125174",
+      "input": "inputs/contract_excerpt.txt",
+      "term": "月末核对联单和发票后结算",
+      "paragraph": 4
+    },
+    {
+      "source": "conv_f586a09e7356",
+      "input": "inputs/contract_excerpt.txt",
+      "term": "数量与外观检查",
+      "paragraph": 2
+    },
+    {
+      "source": "conv_ea7acfe1b937",
+      "input": "inputs/contract_excerpt.txt",
+      "term": "关联方名单应向对方说明",
+      "paragraph": 3
+    }
+  ],
+  "responses": [
+    {
+      "stage": "recover",
+      "source": "conv_011570125174",
+      "answer": {
+        "instances": [
+          {
+            "goal": "Revise a disputed contract clause to fit the represented party’s business condition, limiting edits to material changes.",
+            "operations": [
+              "Locate the disputed words in the user's quotation and identify the represented party and the newly specified operating condition.",
+              "Compare the quoted restriction with that condition and identify the conflict and any linked obligations requiring verification.",
+              "Draft replacement wording reflecting the chosen accommodation and follow the requested output format."
+            ],
+            "turn_ids": [
+              "m01",
+              "m05",
+              "m06",
+              "m07",
+              "m08",
+              "m10",
+              "m11"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "stage": "recover",
+      "source": "conv_f586a09e7356",
+      "answer": {
+        "instances": [
+          {
+            "goal": "Revise one disputed contract clause for the supplier after a negotiation choice, with minimum changes and the requested final form.",
+            "operations": [
+              "Identify the target clause, originating request, party and latest approved negotiation constraints.",
+              "Compare the earlier draft with the requested compromise and identify which limitations and linked provisions must be preserved or adjusted.",
+              "Produce replacement wording limited to the requested clause and deliver inline if that is the latest instruction."
+            ],
+            "turn_ids": [
+              "m01",
+              "m02",
+              "m06",
+              "m16",
+              "m20",
+              "m24",
+              "m26",
+              "m27",
+              "m36",
+              "m37"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "stage": "group",
+      "answer": {
+        "groups": [
+          {
+            "members": [
+              "i1",
+              "i2"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "stage": "M1",
+      "answer": {
+        "goal": "针对新增业务条件或谈判选择，修订合同中的指定条款",
+        "steps": [
+          {
+            "operation": "定位有争议的条款和证据出处，记录当事方立场及所要求的修改范围。",
+            "input": "合同材料、当事方与请求，必要时补用用户引用的条文。",
+            "output": "带出处的条款定位、当事方与调整边界；注明摘录未覆盖之处。",
+            "evidence": [
+              {
+                "session_id": "conv_011570125174",
+                "turn_ids": [
+                  "m01",
+                  "m05",
+                  "m06",
+                  "m07"
+                ]
+              },
+              {
+                "session_id": "conv_f586a09e7356",
+                "turn_ids": [
+                  "m01",
+                  "m02",
+                  "m06",
+                  "m16",
+                  "m24"
+                ]
+              }
+            ]
+          },
+          {
+            "operation": "把现有约定与最新业务条件或谈判选择逐项比较，明确应保留、替换和另行核实的内容。",
+            "input": "已定位条款、用户说明、已有方案与被引用的配套条款。",
+            "output": "修改理由、需兼容的事实和关联条款待核清单。",
+            "evidence": [
+              {
+                "session_id": "conv_011570125174",
+                "turn_ids": [
+                  "m07",
+                  "m08",
+                  "m10"
+                ]
+              },
+              {
+                "session_id": "conv_f586a09e7356",
+                "turn_ids": [
+                  "m16",
+                  "m24",
+                  "m26",
+                  "m27",
+                  "m37"
+                ]
+              }
+            ]
+          },
+          {
+            "operation": "根据已确认的选择起草最小修改，并按最新交付要求输出。",
+            "input": "修改范围、选择、清单和最后一次格式指示。",
+            "output": "修订措辞或约定的文档形式，保留条件、例外和必要引用。",
+            "evidence": [
+              {
+                "session_id": "conv_011570125174",
+                "turn_ids": [
+                  "m01",
+                  "m10",
+                  "m11"
+                ]
+              },
+              {
+                "session_id": "conv_f586a09e7356",
+                "turn_ids": [
+                  "m26",
+                  "m27",
+                  "m36",
+                  "m37"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "stage": "M2",
+      "source": "conv_011570125174",
+      "answer": {
+        "records": [
+          {
+            "step_id": "s1",
+            "status": "observed",
+            "operation": "按委托方立场把用户贴出的排他语句定位为第2条（一）。",
+            "input": "用户给出的绝对排他措辞及委托方仅改重大风险的要求。",
+            "output": "定位排他对象及禁止第三方处置的文字。",
+            "resources": [
+              "m05用户所贴条文"
+            ],
+            "corrections": [],
+            "tool_results": [],
+            "turn_ids": [
+              "m01",
+              "m05",
+              "m06"
+            ]
+          },
+          {
+            "step_id": "s2",
+            "status": "observed",
+            "operation": "比较禁止委托第三方的要求与两个厂区、原处置单位继续参与的实际安排。",
+            "input": "双厂区运营情况、新旧处置单位并存。",
+            "output": "指出绝对排他与继续委托冲突，提出核对第8条（二）。",
+            "resources": [
+              "m07用户补充",
+              "m10提及的关联条款"
+            ],
+            "corrections": [
+              "先前泛化风险分析按具体经营条件重新界定。"
+            ],
+            "tool_results": [],
+            "turn_ids": [
+              "m07",
+              "m08",
+              "m10"
+            ]
+          },
+          {
+            "step_id": "s3",
+            "status": "observed",
+            "operation": "给出允许另行委托的非独家条文，保留处置资格条件并标出厂区位置待填。",
+            "input": "已确认的双厂区条件及原用户措辞。",
+            "output": "m11中可替换的中文文字；本摘录不证实修订版DOCX实际写入。",
+            "resources": [
+              "m11文本"
+            ],
+            "corrections": [],
+            "tool_results": [],
+            "turn_ids": [
+              "m10",
+              "m11"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "stage": "M2",
+      "source": "conv_f586a09e7356",
+      "answer": {
+        "records": [
+          {
+            "step_id": "s1",
+            "status": "observed",
+            "operation": "承接供应商仅改重大风险的要求，定位6.4及先前拟删改内容。",
+            "input": "质量保证协议、供应商立场、针对6.4的追问。",
+            "output": "目标为第6.4条的赔偿范围与上限。",
+            "resources": [
+              "会话m06和m16的条款定位",
+              "重建文本摘录中不合格与责任段"
+            ],
+            "corrections": [],
+            "tool_results": [],
+            "turn_ids": [
+              "m01",
+              "m02",
+              "m06",
+              "m16",
+              "m24"
+            ]
+          },
+          {
+            "step_id": "s2",
+            "status": "observed",
+            "operation": "对照原先单批价款上限及买方接受度问题，依据用户选择的折中方案修改。",
+            "input": "m26给出的批次价款倍数、过去交易额选项及例外。",
+            "output": "草案加入范围、限额、例外并引用6.1。m37是历史答复，未证明对方已接受。",
+            "resources": [
+              "m16,m26,m37"
+            ],
+            "corrections": [
+              "从初版单批上限转向折中条件。"
+            ],
+            "tool_results": [],
+            "turn_ids": [
+              "m16",
+              "m24",
+              "m26",
+              "m37"
+            ]
+          },
+          {
+            "step_id": "s3",
+            "status": "observed",
+            "operation": "接受用户最后一次只返回修改句的指示，直接给条款文字。",
+            "input": "先前处理整份与另附对照文件的安排及用户最新交付修正。",
+            "output": "m37在聊天中直接给出第6.4条文字。",
+            "resources": [
+              "m37答复"
+            ],
+            "corrections": [
+              "m36明确无需重新输出文件。"
+            ],
+            "tool_results": [],
+            "turn_ids": [
+              "m27",
+              "m36",
+              "m37"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "stage": "generalize",
+      "answer": {
+        "patterns": [
+          {
+            "step_id": "s1",
+            "shared_operation": "按关键词从材料及用户原话中分别找出匹配段落，保留来源和段号。",
+            "parameters": [
+              "关键词",
+              "材料名",
+              "用户原话或粘贴条款",
+              "当事方"
+            ],
+            "conditions": [
+              "材料只覆盖局部时记录未命中，不把命中上下文当完整合同。"
+            ],
+            "resource_needs": [
+              "能够对多个UTF-8文本做精确检索、返回原段及段号的小程序。"
+            ]
+          },
+          {
+            "step_id": "s2",
+            "shared_operation": "把当前约定、最新业务事实、已选方案和未确认项分清，定位需核对的配套条款。",
+            "parameters": [
+              "用户立场",
+              "已选条件",
+              "相关条款",
+              "容许修改范围"
+            ],
+            "conditions": [
+              "用户列出备选条件时先识别明确选择，不把并列备选自动累加。"
+            ],
+            "resource_needs": [
+              "可填写的决策记录模板，分开原文、谈判选择、待核事项与定位。"
+            ]
+          },
+          {
+            "step_id": "s3",
+            "shared_operation": "把确认的修改内容写成可直接替换的条文，按最后一次用户要求交付。",
+            "parameters": [
+              "最后输出形式",
+              "授权修改范围"
+            ],
+            "conditions": [
+              "只要条文时仅交付条文；需要修订文件时依据原稿及可用编辑工具制作并核查。"
+            ],
+            "resource_needs": []
+          }
+        ]
+      }
+    },
+    {
+      "stage": "M3",
+      "answer": {
+        "metadata": {
+          "task_scope": "根据委托方或供应方的新业务条件，调整合同中的一个有争议条款。",
+          "when_to_use": "用户给出目标措辞、条款号或可定位的业务冲突，并要求最小修改或单独返回修订文本。"
+        },
+        "steps": [
+          {
+            "id": "s1",
+            "operation": "记录当事方立场和允许修改的范围。分别定位合同摘录及用户原话中的关键语句；摘录无命中时，标出缺项及用户引文的来源。",
+            "input": "UTF-8合同原文或摘录、用户原话、关键词。",
+            "output": "按材料区分的段落位置、命中原文和未命中项。",
+            "uses": [
+              {
+                "path": "resources/scripts/locate.py",
+                "input": "一个或多个UTF-8文本、一个或多个原样关键词。",
+                "output": "命中清单及全局未命中字词，JSON写至指定路径。",
+                "use": "从技能目录执行 python resources/scripts/locate.py --term 关键词 --out matches.json 合同摘录.txt 用户引文.txt 。可重复 --term。只匹配字面文本；必须核对来源，不能据未命中推定完整协议没有相关约定。"
+              }
+            ]
+          },
+          {
+            "id": "s2",
+            "operation": "按决策记录比较原约定、要解决的业务冲突、已选择的调整与待核实的引用。备选方案未选定时并列列出，不擅自合并。",
+            "input": "定位结果、最新用户说明、相关段落和交付要求。",
+            "output": "标明来源和未决事项的内部决策记录。",
+            "uses": [
+              {
+                "path": "resources/templates/decision.txt",
+                "input": "每一项的证据出处及当前任务中明确的条件。",
+                "output": "单独的填写副本。",
+                "use": "复制 decision.txt 到工作区，以本案证据替换每个方括号占位；不适用项记录原因。材料未能支持的事项保留为待核。"
+              }
+            ]
+          },
+          {
+            "id": "s3",
+            "operation": "按最近一次用户授权改写争议文字，复核作用对象、条件、例外和引用。用户仅要一句时直接交付措辞。要求修改文档时需取得对应原稿，并检查真实输出，不能将摘录处理声称为原稿修改。",
+            "input": "已填写决策记录与用户的最后交付指示。",
+            "output": "可直接采用的条款文字或经核实的指定文档。",
+            "uses": []
+          }
+        ],
+        "resources": [
+          {
+            "kind": "program",
+            "path": "resources/scripts/locate.py",
+            "content": "\"\"\"Locate literal terms in UTF-8 source paragraphs; retain provenance.\"\"\"\nimport argparse\nimport json\nimport re\nfrom pathlib import Path\n\n\ndef main():\n    parser = argparse.ArgumentParser(description=__doc__)\n    parser.add_argument(\"--term\", action=\"append\", required=True)\n    parser.add_argument(\"--out\", type=Path, required=True)\n    parser.add_argument(\"files\", nargs=\"+\", type=Path)\n    args = parser.parse_args()\n    if any(not term.strip() for term in args.term):\n        parser.error(\"terms must contain visible characters\")\n    if args.out.resolve() in {path.resolve() for path in args.files}:\n        parser.error(\"choose an output distinct from every input\")\n    terms = list(dict.fromkeys(args.term))\n    reports, observed = [], set()\n    for source in args.files:\n        paragraphs = re.split(r\"\\n\\s*\\n\", source.read_text(encoding=\"utf-8-sig\").strip())\n        rows = []\n        for number, paragraph in enumerate(paragraphs, 1):\n            found = [term for term in terms if term in paragraph]\n            if found:\n                rows.append({\"paragraph\": number, \"matched\": found, \"text\": paragraph})\n                observed.update(found)\n        reports.append({\"source\": str(source), \"hits\": rows})\n    report = {\"sources\": reports, \"not_found\": [term for term in terms if term not in observed]}\n    args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + \"\\n\", encoding=\"utf-8\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+          },
+          {
+            "kind": "template",
+            "path": "resources/templates/decision.txt",
+            "content": "当事方及授权范围：[party_scope]\n原句、来源与段号：[clause_source]\n最新业务条件与依据：[condition]\n已选择与待确认事项：[decision]\n应核查的配套条款：[cross_refs]\n用户最后指定的交付形式：[format]\n"
+          }
+        ]
+      }
+    },
+    {
+      "stage": "revise",
+      "answer": {
+        "metadata": {
+          "task_scope": "根据委托方或供应方的新业务条件，调整合同中的一个有争议条款。",
+          "when_to_use": "用户给出目标措辞、条款号或可定位的业务冲突，并要求最小修改或单独返回修订文本。"
+        },
+        "steps": [
+          {
+            "id": "s1",
+            "operation": "记录当事方立场和允许修改的范围。分别定位合同摘录及用户原话中的关键语句；摘录无命中时，标出缺项及用户引文的来源。",
+            "input": "UTF-8合同原文或摘录、用户原话、关键词。",
+            "output": "按材料区分的段落位置、命中原文和未命中项。",
+            "uses": [
+              {
+                "path": "resources/scripts/locate.py",
+                "input": "一个或多个UTF-8文本、一个或多个原样关键词。",
+                "output": "命中清单及全局未命中字词，JSON写至指定路径。",
+                "use": "从技能目录执行 python resources/scripts/locate.py --term 关键词 --out matches.json 合同摘录.txt 用户引文.txt 。可重复 --term。只匹配字面文本；必须核对来源，不能据未命中推定完整协议没有相关约定。"
+              }
+            ]
+          },
+          {
+            "id": "s2",
+            "operation": "按决策记录比较原约定、要解决的业务冲突、已选择的调整与待核实的引用。备选方案未选定时并列列出，不擅自合并。",
+            "input": "定位结果、最新用户说明、相关段落和交付要求。",
+            "output": "标明来源和未决事项的内部决策记录。",
+            "uses": [
+              {
+                "path": "resources/templates/decision.txt",
+                "input": "每一项的证据出处及当前任务中明确的条件。",
+                "output": "单独的填写副本。",
+                "use": "复制 decision.txt 到工作区，以本案证据替换每个方括号占位；不适用项记录原因。材料未能支持的事项保留为待核。 分列原文义务、原文对先后或期限的规定、拟新增条件。时序若未载明，填“未约定”，不得改述为原条款已允许或禁止某一顺序；若明确载明，按该义务抄录，不要移用相邻条款的期限。"
+              }
+            ]
+          },
+          {
+            "id": "s3",
+            "operation": "按最近一次用户授权改写争议文字，复核作用对象、条件、例外和引用。用户仅要一句时直接交付措辞。要求修改文档时需取得对应原稿，并检查真实输出，不能将摘录处理声称为原稿修改。",
+            "input": "已填写决策记录与用户的最后交付指示。",
+            "output": "可直接采用的条款文字或经核实的指定文档。",
+            "uses": []
+          }
+        ],
+        "resources": [
+          {
+            "kind": "program",
+            "path": "resources/scripts/locate.py",
+            "content": "\"\"\"Locate literal terms in UTF-8 source paragraphs; retain provenance.\"\"\"\nimport argparse\nimport json\nimport re\nfrom pathlib import Path\n\n\ndef main():\n    parser = argparse.ArgumentParser(description=__doc__)\n    parser.add_argument(\"--term\", action=\"append\", required=True)\n    parser.add_argument(\"--out\", type=Path, required=True)\n    parser.add_argument(\"files\", nargs=\"+\", type=Path)\n    args = parser.parse_args()\n    if any(not term.strip() for term in args.term):\n        parser.error(\"terms must contain visible characters\")\n    if args.out.resolve() in {path.resolve() for path in args.files}:\n        parser.error(\"choose an output distinct from every input\")\n    terms = list(dict.fromkeys(args.term))\n    reports, observed = [], set()\n    for source in args.files:\n        paragraphs = re.split(r\"\\n\\s*\\n\", source.read_text(encoding=\"utf-8-sig\").strip())\n        rows = []\n        for number, paragraph in enumerate(paragraphs, 1):\n            found = [term for term in terms if term in paragraph]\n            if found:\n                rows.append({\"paragraph\": number, \"matched\": found, \"text\": paragraph})\n                observed.update(found)\n        reports.append({\"source\": str(source), \"hits\": rows})\n    report = {\"sources\": reports, \"not_found\": [term for term in terms if term not in observed]}\n    args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + \"\\n\", encoding=\"utf-8\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+          },
+          {
+            "kind": "template",
+            "path": "resources/templates/decision.txt",
+            "content": "当事方及授权范围：[party_scope]\n原句、来源与段号：[clause_source]\n时序依据（与目标义务对应的引文；未载明填“未约定”）：[timing_basis]\n拟新增的时序条件（单列为建议；没有则填“无”）：[timing_proposal]\n最新业务条件与依据：[condition]\n已选择与待确认事项：[decision]\n应核查的配套条款：[cross_refs]\n用户最后指定的交付形式：[format]\n"
+          }
+        ]
+      }
+    }
+  ]
+}
