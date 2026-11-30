@@ -64,11 +64,22 @@ def inspect_data(data):
     return counts
 
 
-def build_all(data, work):
+def candidate_paths(work, key):
+    legacy = work / "construction" / (key + ".json")
+    base = work / "m1-m3-v2" if legacy.exists() and "alignment" not in read(legacy) else work
+    return base / "candidates" / key, base / "construction" / (key + ".json")
+
+
+def build_all(data, work, settings=None):
+    from pipeline.actor import IMAGE, make_actor, native_environment
+
+    settings = settings or {"image": IMAGE, "timeout": 1800, "max_calls": 96, "max_io_tokens": 16000000}
     source_file = data / "sessions.jsonl"
     sessions = rows(data, source_file.name)
     work.mkdir(parents=True, exist_ok=True)
     ask = Builder(Path(tempfile.mkdtemp(dir=work, prefix="builder-")))
+    inventory = native_environment(settings)
+    actor = make_actor(ask)
     registry = work / "workflows.json"
     digest = sha256(source_file.read_bytes()).hexdigest()
     if registry.exists():
@@ -79,18 +90,23 @@ def build_all(data, work):
     else:
         workflows = organize(sessions, ask)
         save(registry, {"source_sha256": digest, "builder_model": ask.model, "workflows": workflows})
+    statuses = {}
     for wf in workflows:
-        path = work / "candidates" / wf["id"]
-        state = work / "construction" / (wf["id"] + ".json")
+        path, state = candidate_paths(work, wf["id"])
         if state.exists() and (path / "SKILL.md").is_file():
-            continue
-        with tempfile.TemporaryDirectory(dir=work) as scratch:
-            staging = Path(scratch) / wf["id"]
-            skill = construct(wf, sessions, ask, staging)
-            save(state, skill)
-            path.parent.mkdir(exist_ok=True)
-            staging.rename(path)
-    return {"workflows": len(workflows), "directory": str(work.resolve())}
+            skill = read(state)
+        else:
+            with tempfile.TemporaryDirectory(dir=work) as scratch:
+                staging = Path(scratch) / wf["id"]
+                skill = construct(wf, sessions, ask, staging, available_tools_and_dependencies=inventory)
+                skill["construction_environment"] = inventory
+                save(state, skill)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                staging.rename(path)
+        check = check_version(actor, settings, inventory, list(source_materials(wf, sessions)),
+                              path, skill, state, work / "source-checks" / wf["id"])
+        statuses[wf["id"]] = check["status"]
+    return {"workflows": len(workflows), "resource_checks": statuses, "directory": str(work.resolve())}
 
 
 def matches(ask, wf, pool):
@@ -117,9 +133,12 @@ def source_materials(wf, sessions):
 
 def resource_checks(actor, settings, materials, candidate, package, folder):
     receipts = []
+    source_ids = {r["session_id"] for records in package["alignment"].values() for r in records}
     for index, item in enumerate(materials):
         evidenced = {step for step, records in package["records"].items()
                      if any(r["session_id"] == item["id"] for r in records)}
+        if item["id"] in source_ids and not evidenced:
+            continue
         paths = sorted({use["path"] for step in package["steps"]
                         if not evidenced or step["id"] in evidenced for use in step["uses"]})
         task = {"id": f"check-{index+1}", "split": "evolution", "inputs": item["inputs"],
@@ -142,11 +161,38 @@ def resource_checks(actor, settings, materials, candidate, package, folder):
                                     and r["receipt"].get("resource_valid") is True
                                     and r["receipt"].get("reused") is True
                                     and r["receipt"].get("evidence") for r in receipts)
-    return {"checks_passed": passed, "evidence": [r["path"] for r in receipts], "checks": receipts}
+    failed = any(row["receipt"].get(k) is False for row in receipts
+                 for k in ("delivery_passed", "resource_valid", "reused"))
+    return {"status": "passed" if passed else "failed" if failed else "pending",
+            "checks_passed": True if passed else False if failed else None,
+            "evidence": [r["path"] for r in receipts], "checks": receipts}
+
+
+def check_version(actor, settings, inventory, materials, candidate, package, state, folder):
+    """Bind actual checks to the skill bytes, source materials and executor."""
+    files = {p.relative_to(candidate).as_posix(): sha256(p.read_bytes()).hexdigest()
+             for p in sorted(candidate.rglob("*")) if p.is_file()}
+    binding = {"files": files, "environment": inventory, "budget": settings, "materials": materials}
+    digest = sha256(json.dumps(binding, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    old = package.get("resource_check", {})
+    if old.get("binding") == digest and old.get("checks_passed") and all(
+            Path(p).is_file() for p in old.get("evidence", [])) and old.get("evidence"):
+        return old
+    if inventory.get("available") is True:
+        folder.mkdir(parents=True, exist_ok=True)
+        attempt = Path(tempfile.mkdtemp(dir=folder, prefix="attempt-")).resolve()
+        result = resource_checks(actor, settings, materials, candidate, package, attempt)
+    else:
+        result = {"status": "pending", "checks_passed": None, "evidence": [], "checks": [],
+                  "reason": "Native executor unavailable", "environment": inventory}
+    result["binding"] = digest
+    package["resource_check"] = result
+    save(state, package)
+    return result
 
 
 def validate_all(data, work, settings, revision_limit):
-    from pipeline.actor import make_actor
+    from pipeline.actor import make_actor, native_environment
 
     sessions = rows(data, "sessions.jsonl")
     pool = rows(data, "heldout.jsonl")
@@ -163,19 +209,17 @@ def validate_all(data, work, settings, revision_limit):
     jobs = Path(tempfile.mkdtemp(dir=work, prefix="validation-"))
     ask = Builder(jobs / "builder")
     actor = make_actor(ask)
+    inventory = native_environment(settings)
     decisions = {}
     for wf in registry["workflows"]:
         key = wf["id"]
         trial_dir = jobs / key
         trial_dir.mkdir()
-        candidate = work / "candidates" / key
-        package = read(work / "construction" / (key + ".json"))
-        tasks = matches(ask, wf, pool)
-        save(trial_dir / "selection.json", [t["id"] for t in tasks])
-        if not tasks:
-            decisions[key] = "no_matching_evolution_task"
-            save(jobs / "decisions.json", decisions)
-            continue
+        candidate, state = candidate_paths(work, key)
+        if not state.is_file():
+            raise ValueError("Run build with the current M2/M3 contracts before validating")
+        package = read(state)
+        tasks = []
         sources = list(source_materials(wf, sessions))
         rechecks = 0
 
@@ -184,12 +228,15 @@ def validate_all(data, work, settings, revision_limit):
             rechecks += 1
             issues = {i["task_id"] for i in feedback.get("issues", [])}
             triggers = [t for t in tasks if t["id"] in issues]
-            package = construct(wf, sessions, ask, new, previous=package, feedback=feedback)
+            package = construct(wf, sessions, ask, new, previous=package, feedback=feedback,
+                                available_tools_and_dependencies=inventory)
+            package["construction_environment"] = inventory
             check_dir = trial_dir / f"repair-{rechecks}"
-            save(check_dir / "package.json", package)
-            return resource_checks(actor, settings, sources + triggers, new, package, check_dir / "checks")
+            return check_version(actor, settings, inventory, sources + triggers, new, package,
+                                 check_dir / "package.json", check_dir / "checks")
 
-        check = resource_checks(actor, settings, sources, candidate, package, trial_dir / "source-checks")
+        check = check_version(actor, settings, inventory, sources, candidate, package, state,
+                              trial_dir / "source-checks")
         while not check["checks_passed"] and rechecks < revision_limit:
             if not any(r.get("issues") and r.get("evidence") and
                        (r.get("resource_valid") is False or r.get("delivery_passed") is False)
@@ -199,6 +246,12 @@ def validate_all(data, work, settings, revision_limit):
             check = revise(candidate, {"source_checks": check}, new)
             candidate = new
         if check["checks_passed"]:
+            tasks = matches(ask, wf, pool)
+            save(trial_dir / "selection.json", [t["id"] for t in tasks])
+            if not tasks:
+                decisions[key] = "no_matching_evolution_task"
+                save(jobs / "decisions.json", decisions)
+                continue
             review = validate(candidate, tasks, actor=actor, revise=revise, settings=settings,
                               out=trial_dir / "pairs", library=work / "library",
                               max_revisions=revision_limit-rechecks)
@@ -220,15 +273,16 @@ def main():
     parser.add_argument("--max-io-tokens", type=int, default=16_000_000)
     parser.add_argument("--revisions", type=int, default=2)
     args = parser.parse_args()
+    from pipeline.actor import IMAGE
+    settings = {"image": args.image or IMAGE, "timeout": args.timeout, "max_calls": args.max_calls,
+                "max_io_tokens": args.max_io_tokens}
+    if min(args.timeout, args.max_calls, args.max_io_tokens) < 1 or args.revisions < 0:
+        parser.error("Execution limits must be positive and --revisions must be nonnegative")
     if args.command == "inspect":
         result = inspect_data(args.data)
     elif args.command == "build":
-        result = build_all(args.data, args.work)
+        result = build_all(args.data, args.work, settings)
     else:
-        if not args.image or min(args.timeout, args.max_calls, args.max_io_tokens) < 1 or args.revisions < 0:
-            parser.error("validate requires --image, positive execution limits and nonnegative --revisions")
-        settings = {"image": args.image, "timeout": args.timeout, "max_calls": args.max_calls,
-                    "max_io_tokens": args.max_io_tokens}
         result = validate_all(args.data, args.work, settings, args.revisions)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 

@@ -5,8 +5,8 @@ SG-WGRC builds reusable agent skills from past user–agent sessions. This repos
 | Module | Implementation |
 | --- | --- |
 | Workflow organization | `pipeline/build.py` recovers distinct tasks and links follow-up turns to the work they modify. It groups tasks by goal and main operations. M1 summarizes each group as ordered steps with inputs, outputs and references to the source turns. |
-| Candidate skill construction | M2 aligns each source trace to the shared steps. M3 packages the generalized operations as `SKILL.md` with task scope, trigger conditions and workflow. The steps link to the actual program, template or reference files they use. |
-| Candidate skill validation | `sgwgrc.py` selects matching evolution tasks and checks resources on source materials. `pipeline/actor.py` executes paired tasks in fresh OpenClaw workspaces. `pipeline/validate.py` examines reuse, resource behavior, delivery and measured cost. Trace-grounded repairs are checked against original and triggering materials, then tried again on affected tasks. |
+| Candidate skill construction | M2 returns an entry for every supporting session and workflow step. Observed entries cite turns and retain operations, resources, corrections and tool results. Missing entries give the reason. Only observed records feed cross-session generalization. M3 receives the executor's tool and dependency inventory and writes `SKILL.md` plus the files referenced at its steps. The build orchestrator then tests those resources on source materials and attaches the observations to that version. |
+| Candidate skill validation | After source checks pass, `sgwgrc.py` selects matching evolution tasks. `pipeline/actor.py` runs paired tasks in fresh OpenClaw workspaces. `pipeline/validate.py` examines reuse, delivery and measured cost. Trace-grounded repairs are checked against original and triggering materials, then tried again on affected tasks. |
 
 Admission requires successful skill-assisted delivery on all selected tasks, observed reuse, working resources, and strictly lower **aggregate** input-plus-output tokens **and** model calls. Each arm uses the same request, input files, agent, model, image and budget. Calls are requests forwarded to the configured model endpoint, including retries and helper calls seen there. Missing usage or evidence leaves the review pending. Construction, diagnostic and review costs are recorded separately from the paired business executions.
 
@@ -38,7 +38,7 @@ For skill construction, configure an OpenAI-compatible chat completions endpoint
 python sgwgrc.py build --work ../sgwgrc-runs
 ```
 
-The work directory holds the source hash, workflow groups, turn evidence, builder requests, candidate packages and step-level construction records. The build command can resume completed candidates from that directory.
+The work directory holds the source hash, workflow groups, turn evidence, builder requests, candidate packages and step-level construction records. In each construction record, `alignment` contains the full M2 matrix and `resource_check` contains the observed outcome, evidence paths, and a binding to the exact package, materials, budget and executor. Build checks candidates before trial selection, including candidates with no matching trial. If the executor is unavailable, its inventory and checks record that condition. Run build again after configuring the executor to complete pending checks. A passed result can be reused for the same binding.
 
 ### Paired validation
 

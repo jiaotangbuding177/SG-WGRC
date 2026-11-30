@@ -39,13 +39,16 @@ Return {"goal":"...","steps":[{"operation":"...","input":"...","output":"...",
 "evidence":[{"session_id":"...","turn_ids":["..."]}]}]}. Use only identifiers
 from the supplied evidence and cite evidence for every step."""
 
-M2 = """Align this historical session with the supplied workflow by purpose and
-input-output role. For each evidenced step record the actual operation, input,
-output, resources used, relevant corrections and tool results. Preserve case
-values here so subsequent cross-session comparison can distinguish parameters
-from shared work. Return {"records":[{"step_id":"s1","operation":"...",
+M2 = """Align this historical session with every workflow step by purpose and
+input-output role. Return {"records":[...]} with exactly one record per step.
+For an evidenced step return {"step_id":"s1","status":"observed","operation":"...",
 "input":"...","output":"...","resources":["..."],"corrections":["..."],
-"turn_ids":["exact id"]}]}. Omit unevidenced steps; never infer missing execution."""
+"tool_results":["..."],"turn_ids":["exact id"]}. Preserve actual case values,
+relevant tool results and corrections; use empty arrays where appropriate.
+For a step without sufficient evidence return only {"step_id":"s2","status":
+"missing","reason":"specific evidence absent from the supplied trace"}.
+Never infer execution from the workflow, the intended deliverable, or another
+session. Include each step exactly once, including missing steps."""
 
 GENERALIZE = """Compare the aligned records step by step across instances.
 Treat different implementations as the same operation only when their purpose
@@ -65,6 +68,8 @@ templates, or evidence-based reference material. Reuse existing code or material
 when it fits. Avoid hard-coded case values, personal data, absolute host paths,
 or business conclusions. Each file must be used by a step. Provide exact
 invocation/usage, parameter inputs, and expected outputs at its consuming step.
+Consult available_tools_and_dependencies for the target runtime. Prefer supported
+tools and installed dependencies; state any prerequisite that is unverified.
 Do not invent test results. File checks are performed by the native executor.
 Return {"metadata":{"task_scope":"...","when_to_use":"..."}, "steps":[
 {"id":"s1","operation":"...","input":"...","output":"...","uses":[
@@ -192,22 +197,32 @@ def organize(sessions, ask):
 
 def _align(workflow, sessions, ask):
     ids = [s["id"] for s in workflow["steps"]]
-    records = defaultdict(list)
+    alignment = {step_id: [] for step_id in ids}
     for source in _evidence(workflow["support"], sessions):
         result = ask("M2", M2, {"workflow": workflow, "session": source})
-        for record in _array(result, "records"):
+        rows = _array(result, "records")
+        assigned = [_string(record, "step_id") for record in rows]
+        if sorted(ids) != sorted(assigned):
+            raise ValueError(f"M2 requires exactly one record per step for {source['session_id']}")
+        for record in rows:
             key = record["step_id"]
-            if key not in ids:
-                raise ValueError(f"Unknown M2 step {key}")
-            for field in ("operation", "input", "output"):
-                _string(record, field)
-            for field in ("resources", "corrections"):
-                _array(record, field)
-            _known_ids(_array(record, "turn_ids"), [t["id"] for t in source["turns"]], "M2 evidence")
-            records[key].append(dict(record, session_id=source["session_id"]))
-    if set(ids) != set(records):
+            if record.get("status") == "observed":
+                for field in ("operation", "input", "output"):
+                    _string(record, field)
+                for field in ("resources", "corrections", "tool_results"):
+                    _array(record, field)
+                _known_ids(_array(record, "turn_ids"), [t["id"] for t in source["turns"]], "M2 evidence")
+            elif record.get("status") == "missing":
+                _string(record, "reason")
+                if set(record) != {"step_id", "status", "reason"}:
+                    raise ValueError(f"Missing step {key} may only describe the missing evidence")
+            else:
+                raise ValueError(f"Invalid M2 evidence status for {key}")
+            alignment[key].append(dict(record, session_id=source["session_id"]))
+    observed = {key: [r for r in rows if r["status"] == "observed"] for key, rows in alignment.items()}
+    if not all(observed.values()):
         raise ValueError("A proposed M1 step has no M2 evidence in any source")
-    return dict(records)
+    return alignment, observed
 
 
 def _files(resources):
@@ -261,7 +276,8 @@ def _render(workflow, candidate):
     return {"SKILL.md": "\n".join(lines) + "\n", **files}
 
 
-def construct(workflow, sessions, ask, out_dir, *, previous=None, feedback=None):
+def construct(workflow, sessions, ask, out_dir, *, previous=None, feedback=None,
+              available_tools_and_dependencies=None):
     """Create a new candidate directory. Revision reuses previous M2 evidence."""
     out_dir = Path(out_dir)
     if out_dir.exists():
@@ -270,8 +286,11 @@ def construct(workflow, sessions, ask, out_dir, *, previous=None, feedback=None)
         raise ValueError("Revision requires both the previous candidate and observed feedback")
     sources = _sessions(sessions)
     evidence = _evidence(workflow["support"], sources)
-    if previous is None:
-        records = _align(workflow, sources, ask)
+    if previous is not None and previous["id"] != workflow["id"]:
+        raise ValueError("Previous version belongs to a different workflow")
+    # Realign older packages that predate explicit missing-evidence records.
+    if previous is None or "alignment" not in previous:
+        alignment, records = _align(workflow, sources, ask)
         result = ask("generalize", GENERALIZE, {"workflow": workflow, "records_by_step": records})
         patterns = _array(result, "patterns")
         _known_ids([p["step_id"] for p in patterns], records, "generalized patterns")
@@ -282,11 +301,12 @@ def construct(workflow, sessions, ask, out_dir, *, previous=None, feedback=None)
             for field in ("parameters", "conditions", "resource_needs"):
                 _array(pattern, field)
     else:
-        if previous["id"] != workflow["id"]:
-            raise ValueError("Previous version belongs to a different workflow")
         records, patterns = previous["records"], previous["patterns"]
+        alignment = previous["alignment"]
     payload = {"workflow": workflow, "records_by_step": records, "patterns": patterns,
-               "source_materials": evidence}
+               "source_materials": evidence,
+               "available_tools_and_dependencies": (available_tools_and_dependencies
+                   if available_tools_and_dependencies is not None else {"runtime_inventory": "unspecified"})}
     if previous is not None:
         payload.update(previous={field: previous[field] for field in ("metadata", "steps", "resources")},
                        trial_feedback=feedback)
@@ -302,4 +322,5 @@ def construct(workflow, sessions, ask, out_dir, *, previous=None, feedback=None)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="")
         os.rename(package, out_dir)
-    return dict(skill, id=workflow["id"], records=records, patterns=patterns)
+    return dict(skill, id=workflow["id"], alignment=alignment, records=records, patterns=patterns,
+                resource_check={"status": "pending", "receipts": []})

@@ -27,6 +27,77 @@ from .model import save
 
 
 IMAGE = "skillloop-openclaw-eval:2026.9.5-tools-v5-final-20261008"
+RUNTIME_FILES = ("consumer.py", "container_runner.py", "openclaw_config.py", "ecnu_tools.py",
+                 "runtime_compat.py", "pdf_form.py", "native_lifecycle.py",
+                 "../lib/audit_relay57.py", "../lib/native_budget.py", "../DESIGN_PINS.json")
+
+# Mirror the interpreter/tool prefixes configured by the native runtime. This
+# inspects the installed image without mounting any task, skill or credentials.
+PROBE = """import importlib.util,json,os,platform,shutil
+os.environ['PATH']='/opt/eval-venv/bin:/opt/openclaw/bin:/opt/node-tools/bin:'+os.environ.get('PATH','')
+print(json.dumps({
+    'python':platform.python_version(),
+    'commands':{k:shutil.which(k) for k in ('python','python3','openclaw','bash','node','libreoffice','pandoc','pdftotext','tesseract','ffmpeg','chromium')},
+    'python_modules':{k:importlib.util.find_spec(k) is not None for k in ('json','csv','sqlite3','docx','pptx','openpyxl','pandas','PIL','fitz','reportlab','playwright')}
+}))"""
+
+
+def native_environment(settings):
+    """Return material facts for execution compatibility and cache identity.
+
+    The inventory is local. A successful probe establishes runtime readiness
+    up to model dispatch; the provider is never contacted during inspection.
+    """
+    runtime_name = os.environ.get("SGWGRC_RUNTIME")
+    runtime = Path(runtime_name) if runtime_name else None
+    hashes = {}
+    for name in RUNTIME_FILES:
+        try:
+            data = (runtime / name).read_bytes() if runtime else None
+            hashes[name] = hashlib.sha256(data).hexdigest() if data is not None else None
+        except OSError:
+            hashes[name] = None
+    config_name = os.environ.get("SGWGRC_MODEL_CONFIG")
+    profile_digest = None
+    if config_name:
+        try:
+            profile = _load(Path(config_name))
+            # Hash only settings affecting generation; credential rotation need
+            # not change cache identity. Never return an endpoint or config path.
+            fields = {k: profile[k] for k in ("model", "base_url", "max_tokens",
+                                              "context_window", "context_tokens")}
+            if (profile.get("api_key") and fields["model"] and fields["base_url"]
+                    and all(type(fields[k]) is int and fields[k] > 0 for k in
+                            ("max_tokens", "context_window", "context_tokens"))
+                    and fields["max_tokens"] < fields["context_tokens"] <= fields["context_window"]):
+                profile_digest = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    result = {"available": False, "image_id": None, "runtime_files": hashes,
+              "actor_profile_sha256": profile_digest, "probe": "unavailable",
+              "tools": None, "model_endpoint": "unprobed"}
+    image = settings.get("image") or IMAGE
+    try:
+        image_id = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image],
+                                           text=True, stderr=subprocess.DEVNULL, timeout=15).strip()
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+            return result
+        result.update(image_id=image_id, probe="unknown")
+        # Use the executable selected by the runtime's PATH so module presence
+        # describes that environment, including the image's virtualenv.
+        cmd = ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+               "--security-opt", "no-new-privileges", "--pids-limit", "32", "--memory", "256m",
+               "--entrypoint", "/bin/sh", image_id, "-c",
+               'export PATH=/opt/eval-venv/bin:/opt/openclaw/bin:/opt/node-tools/bin:"$PATH"; exec python -B -c "$1"',
+               "sgwgrc-probe", PROBE]
+        output = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=45)
+        inventory = json.loads(output)
+        result.update(probe="complete", tools=inventory,
+                      available=bool(all(hashes.values()) and profile_digest and inventory["commands"]["openclaw"]))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return result
+
 REVIEW = """Assess the task from the supplied evidence. Required files must
 satisfy the user request. Judge appropriate skill reuse and correct resource
 use from observed tool activity and resulting artifacts. Reading SKILL.md
