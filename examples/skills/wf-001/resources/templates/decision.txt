@@ -1,0 +1,8 @@
+当事方及授权范围：[party_scope]
+原句、来源与段号：[clause_source]
+时序依据（与目标义务对应的引文；未载明填“未约定”）：[timing_basis]
+拟新增的时序条件（单列为建议；没有则填“无”）：[timing_proposal]
+最新业务条件与依据：[condition]
+已选择与待确认事项：[decision]
+应核查的配套条款：[cross_refs]
+用户最后指定的交付形式：[format]

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "skills": {
+    "wf-001": {
+      "kind": "demonstration",
+      "native_name": "wf-001",
+      "source": {
+        "decision": "candidate",
+        "record": "SG-WGRC-trial/revision/wf-001",
+        "implementation_commit": "80502ebb",
+        "construction_sessions": [
+          "conv_011570125174",
+          "conv_f586a09e7356"
+        ],
+        "revision_task": "conv_ea7acfe1b937",
+        "recipe": "Organize the two contract-review evolution sessions, align their observed steps, and build the clause-revision candidate. Review the original outputs and revise on the held-out contract excerpt: distinguish express timing, silence, and timing proposed in the amendment. Recheck source materials and the triggering case.",
+        "provenance": "The current Codex model supplied the original structured M1–M3 and revision responses in the development run. Native paired token and call measurements were unavailable. Admission is unverified.",
+        "original_receipts_sha256": {
+          "workflows.json": "df03d2090ab84d1575875a99935297eeb2091c198dd91ad01a725a5f12d425a4",
+          "revision/candidate.json": "cedbe2f9256b1cc36f30881175b7d33c3a9cc0fb1537947ff521a67770f01bec",
+          "revision/request.json": "7183f190dbeb14914f0fc22730c9d1b4391037f162cd71d5fc810f6b606caa04",
+          "revision/answer.json": "1eaeedd3329fe37da6a125a36d647ae37bcb3f8b08b531bf60a6c475d5af6150",
+          "revision/regression/results.json": "f07e4e4aa6d35966bafe527f5da1b47cdb8d9d1ab6bc6c8bc94e2e6c4b4e6ac3"
+        }
+      },
+      "files": {
+        "resources/scripts/locate.py": "785c47cf39c16d3ae3134ebe93fc5b3d735468e157227607002e6c5f924e2678",
+        "resources/templates/decision.txt": "ed72718ad3ac94f1360e32f5bdd38d202166a831a4a067a0d4c34e1dcb314b8d",
+        "SKILL.md": "17d5aa05ab166c9c1d54adb9e9a35dc2752f11e4cb9ad2278a31588a39b1bf79"
+      }
+    }
+  }
+}

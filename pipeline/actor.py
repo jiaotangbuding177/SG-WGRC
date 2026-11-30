@@ -5,6 +5,7 @@ model relay measures all dispatched chat-completions requests, including
 retries and child calls. Builder/reviewer calls are logged separately.
 """
 from contextlib import contextmanager
+import ast
 import hashlib
 import hmac
 import importlib.util
@@ -30,6 +31,68 @@ IMAGE = "skillloop-openclaw-eval:2026.9.5-tools-v5-final-20261008"
 RUNTIME_FILES = ("consumer.py", "container_runner.py", "openclaw_config.py", "ecnu_tools.py",
                  "runtime_compat.py", "pdf_form.py", "native_lifecycle.py",
                  "../lib/audit_relay57.py", "../lib/native_budget.py", "../DESIGN_PINS.json")
+DEFAULT_RUNTIME = Path(__file__).resolve().parents[1] / "openclaw" / "runtime"
+NATIVE_LIMITS = {"maxCandidatesPerRoot": 512, "maxSkillsLoadedPerSource": 512,
+                 "maxSkillsInPrompt": 512, "maxSkillsPromptChars": 220000}
+
+
+def runtime_path():
+    return Path(os.getenv("SGWGRC_RUNTIME") or DEFAULT_RUNTIME).resolve()
+
+
+@contextmanager
+def _episode_runtime(runtime):
+    """Configure the pinned native discovery limits, identically in every arm."""
+    with tempfile.TemporaryDirectory(prefix="sgwgrc-openclaw-") as temp:
+        path = Path(temp)
+        for name in RUNTIME_FILES:
+            if "/" not in name:
+                shutil.copyfile(runtime / name, path / name)
+        consumer = path / "consumer.py"
+        code = consumer.read_text(encoding="utf-8")
+        bind_host = "        cmd += ['--add-host', 'host.docker.internal:host-gateway']"
+        start_transport = "    code_dir=transport/'runtime_code';code_dir.mkdir()"
+        if code.count(bind_host) != 1 or code.count(start_transport) != 1:
+            raise ValueError("Runtime override uses a different Docker mount protocol")
+        # Keep the image's named user and HOME. Give it the caller's shared
+        # group for these two disposable writable bind mounts on native Linux.
+        code = code.replace(bind_host, """        relay_address = json.loads(Path(credentials).read_text(encoding='utf-8'))['relay_bind_ip']
+        cmd += ['--add-host', 'host.docker.internal:' + relay_address, '--group-add', str(os.getegid())]""")
+        code = code.replace(start_transport, """    if sys.platform.startswith('linux'):
+        os.umask(0o007)
+        os.chown(transport, -1, os.getegid())
+        transport.chmod(0o2770)
+""" + start_transport)
+        ast.parse(code)
+        consumer.write_text(code, encoding="utf-8")
+        config = path / "openclaw_config.py"
+        code = config.read_text(encoding="utf-8")
+        seam = '            "allowBundled": list(bundled_skill_names) or [NO_BUNDLED_SKILLS],'
+        if code.count(seam) != 1 or '"maxSkillsInPrompt"' in code:
+            raise ValueError("Runtime override uses a different native discovery configuration")
+        code = code.replace(seam, seam + '\n            "limits": ' + repr(NATIVE_LIMITS) + ',')
+        ast.parse(code)
+        config.write_text(code, encoding="utf-8")
+        runner = path / "container_runner.py"
+        code = runner.read_text(encoding="utf-8")
+        start = code.index("    guide=(")
+        end = code.index("    resources=", start)
+        guide = """    commands = ("openclaw", "python", "node", "libreoffice", "pandoc", "tesseract", "ffmpeg",
+                "chromium", "local-asr", "remotion", "agent-browser", "lark-cli")
+    available = [name for name in commands if shutil.which(name, path=env.get("PATH"))]
+    guide = ("Work in /workspace. Inspect the provided files and complete the user task. "
+             "Place final deliverables in /workspace/outputs. The following commands were found "
+             "in this container: " + ", ".join(available) + ". Verify capabilities and outcomes "
+             "with the native tools. Discover and read relevant skills through the native catalog. "
+             "Optional tools and remote services require independent availability checks.\\n\\n")
+"""
+        code = code[:start] + guide + code[end:]
+        # Descendants of a setgid bind mount inherit the host-shared group;
+        # preserve host readability/write access to the run's evidence files.
+        code = code.replace("def main(request_path):\n", "def main(request_path):\n    os.umask(0o007)\n", 1)
+        ast.parse(code)
+        runner.write_text(code, encoding="utf-8")
+        yield path
 
 # Mirror the interpreter/tool prefixes configured by the native runtime. This
 # inspects the installed image without mounting any task, skill or credentials.
@@ -48,13 +111,11 @@ def native_environment(settings):
     The inventory is local. A successful probe establishes runtime readiness
     up to model dispatch; the provider is never contacted during inspection.
     """
-    runtime_name = os.environ.get("SGWGRC_RUNTIME")
-    runtime = Path(runtime_name) if runtime_name else None
+    runtime = runtime_path()
     hashes = {}
     for name in RUNTIME_FILES:
         try:
-            data = (runtime / name).read_bytes() if runtime else None
-            hashes[name] = hashlib.sha256(data).hexdigest() if data is not None else None
+            hashes[name] = hashlib.sha256((runtime / name).read_bytes()).hexdigest()
         except OSError:
             hashes[name] = None
     config_name = os.environ.get("SGWGRC_MODEL_CONFIG")
@@ -131,6 +192,40 @@ def _relative(name):
     return path
 
 
+def _packages(selection):
+    """Map catalog names to immutable source directories and caller-side IDs."""
+    if selection is None:
+        return {}
+    if isinstance(selection, dict):
+        entries = selection.items()
+    else:
+        paths = selection if isinstance(selection, (list, tuple)) else [selection]
+        entries = [(Path(p).name, p) for p in paths]
+    packages = {}
+    for package_id, source in entries:
+        folder = Path(source)
+        md = folder / "SKILL.md"
+        if not md.is_file() or any(p.is_symlink() for p in (folder, *folder.rglob("*"))):
+            raise ValueError("Expected a skill directory containing regular files and SKILL.md")
+        text = md.read_text(encoding="utf-8-sig").splitlines()
+        if not text or text[0] != "---" or "---" not in text[1:]:
+            raise ValueError(f"Missing YAML frontmatter: {md}")
+        fields = {}
+        for line in text[1:text.index("---", 1)]:
+            key, sep, value = line.partition(":")
+            if sep:
+                fields[key] = value.strip().strip("\"'")
+        name = fields.get("name", "")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) or not fields.get("description"):
+            raise ValueError(f"Invalid native skill name or missing description: {md}")
+        if name in packages:
+            raise ValueError(f"Library contains two versions of native skill {name}")
+        packages[name] = {"id": name, "package_id": str(package_id), "source": folder}
+    if len(packages) > NATIVE_LIMITS["maxCandidatesPerRoot"]:
+        raise ValueError("Selected category exceeds the native candidate limit")
+    return packages
+
+
 def _stage(task, skill, workspace):
     request = {"input": task["prompt"], "task_id": task["id"], "resources": [],
                "learned_skills": []}
@@ -143,15 +238,21 @@ def _stage(task, skill, workspace):
         with file.open("x", encoding="utf-8", newline="") as stream:
             stream.write(value)
         request["resources"].append({"path": str(file)})
-    if skill is not None:
-        skill = Path(skill)
-        target = workspace / "learned_skills" / "candidate"
-        if not (skill / "SKILL.md").is_file() or any(p.is_symlink() for p in [skill, *skill.rglob("*")]):
-            raise ValueError("Expected a regular skill directory with SKILL.md")
-        shutil.copytree(skill, target)
+    for name, entry in _packages(skill).items():
+        target = workspace / "learned_skills" / name
+        shutil.copytree(entry["source"], target)
         hashes = {p.relative_to(target).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                   for p in target.rglob("*") if p.is_file()}
-        request["learned_skills"].append({"id": "candidate", "path": str(target), "files": hashes})
+        request["learned_skills"].append({"id": name, "path": str(target), "files": hashes})
+    if sys.platform.startswith("linux"):
+        for file in [workspace, *workspace.rglob("*")]:
+            os.chown(file, -1, os.getegid())
+            mode = file.stat().st_mode
+            if file.is_dir():
+                file.chmod(0o2770)
+            else:
+                # Include group execution only when the source was executable.
+                file.chmod(0o660 | (0o110 if mode & 0o100 else 0))
     return request
 
 
@@ -187,7 +288,12 @@ def _meter(runtime, settings, root, model_config):
         private_file = Path(private) / "model.json"
         save(private_file, {k: model[k] for k in ("model", "max_tokens", "context_window", "context_tokens")}
              | {"base_url": "http://host.docker.internal:18759/v1", "api_key": token,
-                "input_modalities": ["text"]})
+                "input_modalities": ["text"], "relay_bind_ip": host})
+        if sys.platform.startswith("linux"):
+            # The parent remains 0700. Docker mounts this one ephemeral-token
+            # file, never the directory, and its target user has the shared gid.
+            os.chown(private_file, -1, os.getegid())
+            private_file.chmod(0o640)
         with Server((host, 18759), model_config, root / "model_http", timeout=seconds,
                     max_calls=limit, purpose="paired_execution", budget_guard=ledger) as server:
             server.RequestHandlerClass = Handler
@@ -240,9 +346,9 @@ def _text_view(path):
     return "Binary artifact; use observed format, rendering or functional checks in the trace."
 
 
-def _resource_operation(resource, tool, args):
+def _resource_operation(resource, tool, args, skill_id="candidate"):
     """Recognize a simple native invocation; leave ambiguous shell syntax unverified."""
-    roots = ("/workspace/skills/candidate", "/workspace/learned_skills/candidate")
+    roots = tuple(f"/workspace/{base}/{skill_id}" for base in ("skills", "learned_skills", ".claude/skills"))
     directory = str(args.get("workdir") or "/workspace")
 
     def is_resource(token):
@@ -303,9 +409,55 @@ def _resource_operation(resource, tool, args):
     return bool(operands) and is_resource(operands[0])
 
 
+def _catalog_visibility(root, ids):
+    """Verify names, descriptions and installed paths in the first request."""
+    requests = sorted((root / "model_http").glob("*/request.raw.json"))
+    if not requests:
+        return None
+    try:
+        chunks = []
+        for message in _load(requests[0]).get("messages", []):
+            if message.get("role") not in {"system", "developer"}:
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                chunks.append(content)
+            elif isinstance(content, list):
+                chunks.extend(b["text"] for b in content if b.get("type") == "text" and isinstance(b.get("text"), str))
+        catalogs = re.findall(r"<available_skills>.*?</available_skills>", "\n".join(chunks), re.S)
+        if len(catalogs) != 1:
+            return None
+        return sorted({name for entry in ElementTree.fromstring(catalogs[0]).findall("skill")
+                       if (name := entry.findtext("name")) in ids and entry.findtext("description")
+                       and entry.findtext("location") == f"/workspace/skills/{name}/SKILL.md"})
+    except (OSError, ValueError, TypeError, ElementTree.ParseError):
+        return None
+
+
+def _work_action(tool, args):
+    """Exclude read, directory listing, narrated intent and other observation-only calls."""
+    if tool in {"write", "edit", "apply_patch"}:
+        return True
+    if tool != "exec":
+        return False
+    # For ambiguous shell commands, use the resource-specific proof or later
+    # verified artifact writes. An exit status alone cannot identify adoption.
+    command = str(args.get("command", ""))
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    if not argv or any(c in command for c in (";", "|", "&", "`", "$", "#")):
+        return False
+    exe = posixpath.basename(argv[0])
+    return bool(re.fullmatch(r"python(?:[23](?:\.\d+)?)?|node|pandoc|libreoffice|soffice|ffmpeg|tesseract|convert|cp|mv", exe))
+
+
 def _observations(task, skill, root):
     workspace = root / "workspace"
     out = workspace / "outputs"
+    packages = _packages(skill)
+    multi = isinstance(skill, (list, tuple, dict))
     evidence, errors = {}, []
     for entry in task["deliverables"]:
         name = entry["filename"] if isinstance(entry, dict) else entry
@@ -323,8 +475,15 @@ def _observations(task, skill, root):
     trace = root / "openclaw_transport/session_events.jsonl"
     if trace.is_file():
         records = []
-        calls, used = {}, {}
-        expected = task.get("check_resources", [])
+        calls, used, actions = {}, {}, {}
+        reads_file = root / "openclaw_transport/skill_reads.json"
+        reads = _load(reads_file).get("reads", []) if reads_file.is_file() else []
+        full = {r["tool_call_id"]: r["skill_id"] for r in reads
+                if r.get("complete_body_observed") and r.get("skill_id") in packages}
+        read_before = set()
+        expected = [(sid, p.relative_to(entry["source"]).as_posix())
+                    for sid, entry in packages.items()
+                    for p in (entry["source"] / "resources").rglob("*") if p.is_file()]
         for number, line in enumerate(trace.read_text(encoding="utf-8").splitlines(), 1):
             event = json.loads(line)
             message = event.get("message", event)
@@ -345,17 +504,31 @@ def _observations(task, skill, root):
                     if not isinstance(args, dict):
                         continue
                     tool = block.get("name")
-                    matched = [r for r in expected if _resource_operation(r, tool, args)]
+                    if read_before and block.get("id") and _work_action(tool, args):
+                        actions[block["id"]] = (number, tool, sorted(read_before), str(args)[:600])
+                    matched = [(sid, r) for sid, r in expected if _resource_operation(r, tool, args, sid)]
                     if block.get("id") and matched:
                         calls[block["id"]] = (number, matched, tool)
             else:
-                call = calls.get(message.get("toolCallId", message.get("tool_use_id")))
+                identity = message.get("toolCallId", message.get("tool_use_id"))
+                if identity in full and not message.get("isError"):
+                    read_before.add(full[identity])
+                call = calls.get(identity)
                 details = message.get("details") or {}
+                action = actions.get(identity)
+                if (action and not message.get("isError") and isinstance(details, dict)
+                        and details.get("status") not in ("error", "timeout", "timed_out", "failed", "running")
+                        and (action[1] != "exec" or details.get("exitCode", details.get("exit_code")) == 0)):
+                    for sid in action[2]:
+                        evidence[f"action:{sid}:{number}"] = {"skill_id": sid, "call_line": action[0],
+                            "result_line": number, "tool": action[1], "arguments": action[3],
+                            "result_excerpt": str(blocks)[:600]}
                 if (call and not message.get("isError") and isinstance(details, dict)
                         and (call[2] == "read" or details.get("exitCode", details.get("exit_code")) == 0)
                         and details.get("status") not in ("error", "timeout", "timed_out", "failed", "running")):
-                    for name in call[1]:
-                        used[name] = {"call_line": call[0], "result_line": number,
+                    for sid, name in call[1]:
+                        used[f"{sid}/{name}" if multi else name] = {"skill_id": sid, "resource": name,
+                                      "call_line": call[0], "result_line": number,
                                       "result_excerpt": str(blocks)[:900]}
             if blocks:
                 data = {k: message[k] for k in ("role", "toolName", "toolCallId", "isError") if k in message}
@@ -365,8 +538,9 @@ def _observations(task, skill, root):
         # Retain evidence from both setup and final artifact checks.
         evidence.update(records if len(records) <= 48 else records[:20] + records[-28:])
         evidence.update({"native-use:" + k: v for k, v in used.items()})
-    if skill:
-        evidence["candidate:SKILL.md"] = (Path(skill) / "SKILL.md").read_text(encoding="utf-8")[:12000]
+    if packages and not multi:
+        source = next(iter(packages.values()))["source"]
+        evidence["candidate:SKILL.md"] = (source / "SKILL.md").read_text(encoding="utf-8")[:12000]
     return evidence, errors
 
 
@@ -374,7 +548,7 @@ def make_actor(ask):
     fixed = {}
 
     def run(task, skill, settings, run_dir):
-        runtime = Path(os.environ["SGWGRC_RUNTIME"]).resolve()
+        runtime = runtime_path()
         credentials = Path(os.environ["SGWGRC_MODEL_CONFIG"]).resolve()
         profile = _load(credentials)
         public_profile = {k: profile[k] for k in ("model", "max_tokens", "context_tokens", "context_window")}
@@ -392,41 +566,78 @@ def make_actor(ask):
         root = Path(run_dir).resolve()
         workspace = root / "workspace"
         workspace.mkdir(parents=True, exist_ok=False)
-        save(root / "executor.json", {"model": public_profile, "limits": settings, "image_id": fixed["image"]})
+        packages = _packages(skill)
+        usage = {"mounted": [{k: v for k, v in entry.items() if k != "source"} for entry in packages.values()],
+                 "visible": None, "fully_read": [], "resources": {sid: {} for sid in packages},
+                 "workflow_reused": {sid: None for sid in packages}}
+        save(root / "executor.json", {"model": public_profile, "limits": settings, "image_id": fixed["image"],
+                                      "native_discovery_limits": NATIVE_LIMITS})
         save(root / "request.json", _stage(task, skill, workspace))
-        with _meter(runtime, settings, root, credentials) as (config, ledger):
-            command = [sys.executable, "-B", str(runtime / "consumer.py"), str(root / "request.json"),
+        with _episode_runtime(runtime) as launch_runtime, _meter(runtime, settings, root, credentials) as (config, ledger):
+            command = [sys.executable, "-B", str(launch_runtime / "consumer.py"), str(root / "request.json"),
                        str(root / "response.json"), "--credentials", str(config), "--backend", "native",
                        "--timeout", str(settings.get("timeout", 1800)), "--image", fixed["image"]]
             with (root / "consumer.log").open("wb") as log:
                 process = subprocess.run(command, cwd=workspace, stdout=log, stderr=subprocess.STDOUT)
-        result = _usage(root, ledger.snapshot()) | {"delivery_passed": None, "reused": None,
+        usage["visible"] = _catalog_visibility(root, packages)
+        reads = root / "openclaw_transport" / "skill_reads.json"
+        if reads.is_file():
+            usage["fully_read"] = sorted(set(_load(reads).get("loaded_skill_ids", [])) & set(packages))
+        result = _usage(root, ledger.snapshot()) | {"delivery_passed": None, "reused": None, "library_usage": usage,
             "resource_valid": None, "issues": [], "evidence": ["consumer.log", "model_http/"]}
         if process.returncode:
             result["issues"] = ["OpenClaw execution failed. Inspect consumer.log and host_receipt.json."]
             return result
         evidence, errors = _observations(task, skill, root)
+        for key, observation in evidence.items():
+            if key.startswith("native-use:"):
+                usage["resources"][observation["skill_id"]][observation["resource"]] = observation
         if errors:
             result.update(delivery_passed=False, issues=errors)
         save(root / "observations.json", {"evidence": evidence, "errors": errors})
         result["evidence"].append("observations.json")
         if ask is None:
             return result
-        review = ask("evidence-review", REVIEW, {"task": task, "candidate_available": skill is not None,
-                     "observations": evidence, "file_errors": errors})
+        instructions = REVIEW + (" Reuse requires citing a successful resource invocation (native-use:...) "
+                                  "or a successful work action after reading the skill (action:...). "
+                                  "Compare the action to a specific workflow step; temporal order alone is insufficient.")
+        multi = isinstance(skill, (list, tuple, dict))
+        if multi and packages:
+            instructions += (" For each mounted skill with observed workflow adoption, provide workflow_reused "
+                             "as {skill_name: {value: true|false|null, citations: [evidence IDs]}}. Distinguish "
+                             "performing its described steps from opening its metadata or executing a lone resource.")
+            for sid in usage["fully_read"]:
+                evidence["skill:" + sid] = (packages[sid]["source"] / "SKILL.md").read_text(encoding="utf-8")[:12000]
+            save(root / "observations.json", {"evidence": evidence, "errors": errors})
+        review = ask("evidence-review", instructions, {"task": task, "candidate_available": bool(packages),
+                     "library_usage": usage, "observations": evidence, "file_errors": errors})
+        if multi:
+            claims = review.get("workflow_reused") or {}
+            for sid in packages:
+                claim = claims.get(sid) if isinstance(claims, dict) else None
+                if not isinstance(claim, dict) or type(claim.get("value")) is not bool:
+                    continue
+                refs = claim.get("citations") or []
+                if (sid in usage["fully_read"] and isinstance(refs, list) and refs
+                        and all(isinstance(r, str) and r in evidence for r in refs)
+                        and any(r.startswith(f"action:{sid}:") for r in refs)):
+                    usage["workflow_reused"][sid] = claim["value"]
         save(root / "review.json", review)
         result["evidence"].append("review.json")
         for key in ("delivery_passed", "reused", "resource_valid"):
-            if key == "delivery_passed" and errors or key != "delivery_passed" and skill is None:
+            if key == "delivery_passed" and errors or key != "delivery_passed" and not packages:
                 continue
             refs = (review.get("citations") or {}).get(key)
             if (type(review.get(key)) is bool and isinstance(refs, list) and refs
                     and all(isinstance(r, str) and r in evidence for r in refs)):
+                if key == "reused" and review[key] and not any(
+                        r.startswith(("native-use:", "action:")) for r in refs):
+                    continue
                 if (key == "resource_valid" and review[key] is True and
                     any("native-use:" + name not in evidence for name in task.get("check_resources", []))):
                     result["issues"].append("A requested resource has no successful native tool-use receipt.")
                     continue
-                if key == "delivery_passed" or any(r.startswith(("trace:", "native-use:")) for r in refs):
+                if key == "delivery_passed" or any(r.startswith(("trace:", "native-use:", "action:")) for r in refs):
                     result[key] = review[key]
         result["issues"].extend(v for v in review.get("issues", []) if isinstance(v, str))
         return result

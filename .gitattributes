@@ -1,0 +1,6 @@
+# Runtime provenance and frozen skill manifests depend on exact file bytes.
+/openclaw/runtime/** -text
+/openclaw/lib/** -text
+/openclaw/DESIGN_PINS.json -text
+/examples/skills/** -text
+/data/** -text

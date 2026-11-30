@@ -255,6 +255,9 @@ def validate_all(data, work, settings, revision_limit):
             review = validate(candidate, tasks, actor=actor, revise=revise, settings=settings,
                               out=trial_dir / "pairs", library=work / "library",
                               max_revisions=revision_limit-rechecks)
+            if review["decision"] == "admit":
+                from pipeline.library import publish
+                publish(work / "library", Path(review["admitted_path"]), Path(review["run_dir"]) / "decision.json")
             decisions[key] = review["decision"]
         else:
             decisions[key] = "source_check_incomplete_or_failed"
@@ -262,9 +265,58 @@ def validate_all(data, work, settings, revision_limit):
     return {"decisions": decisions, "records": str(jobs)}
 
 
+def run_downstream(args, settings):
+    from pipeline.actor import make_actor, native_environment
+    from pipeline.library import recover, run, scan
+
+    if args.examples and args.library is not None:
+        raise ValueError("--examples selects the bundled demonstration library. Choose one library source.")
+    location = ROOT / "examples" / "skills" if args.examples else (
+        args.library if args.library is not None else args.work / "library")
+    if not args.examples and args.library is None and (args.command == "list-skills" or args.arm != "direct"):
+        recover(args.work, location)
+    if args.command == "list-skills":
+        return {"library": str(location.resolve()), "scope": "demonstration" if args.examples else "admitted",
+                "skills": sorted(scan(location, demonstration=args.examples))}
+    if args.task_json and args.task_id:
+        raise ValueError("Select a published task ID or supply a new task JSON file.")
+    if args.examples and (not args.task_json or args.arm == "direct"):
+        raise ValueError("Use --examples with --task-json for a new deployment request and --arm skill or both.")
+    if args.task_json:
+        task = read(args.task_json)
+        task.setdefault("split", "deployment")
+        tasks = [task]
+    else:
+        tasks = rows(args.data, "test.jsonl")
+        if args.task_id:
+            tasks = [t for t in tasks if t["id"] == args.task_id]
+            if not tasks:
+                raise ValueError(f"Task ID missing from test.jsonl: {args.task_id}")
+    assisted_arm = "demonstration" if args.examples else "skill"
+    arms = ("direct", assisted_arm) if args.arm == "both" else (
+        assisted_arm if args.arm == "skill" else args.arm,)
+    if assisted_arm in arms:
+        if not location.is_dir():
+            raise ValueError(f"Library directory does not exist: {location}. Select --library or run validate.")
+        scan(location, demonstration=args.examples)
+    environment = native_environment(settings)
+    if not environment["available"]:
+        raise RuntimeError("OpenClaw executor is unavailable. Run 'python sgwgrc.py doctor' and consult openclaw/README.md.")
+    args.work.mkdir(parents=True, exist_ok=True)
+    job = Path(tempfile.mkdtemp(prefix="downstream-", dir=args.work)).resolve()
+    save(job / "environment.json", environment)
+    judge = Builder(job / "judge")
+    result = run(tasks, library=location, actor=make_actor(judge), settings=settings,
+                 out=job / "execution", arms=arms)
+    if args.score:
+        from pipeline.score import score_run
+        result["quality"] = score_run(Path(result["run_dir"]), args.data / "rubrics.jsonl")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["inspect", "build", "validate"])
+    parser.add_argument("command", choices=["inspect", "doctor", "build", "validate", "list-skills", "run", "pipeline"])
     parser.add_argument("--data", type=Path, default=ROOT / "data")
     parser.add_argument("--work", type=Path, default=ROOT / "runs")
     parser.add_argument("--image", help="Native OpenClaw executor Docker image")
@@ -272,7 +324,21 @@ def main():
     parser.add_argument("--max-calls", type=int, default=96)
     parser.add_argument("--max-io-tokens", type=int, default=16_000_000)
     parser.add_argument("--revisions", type=int, default=2)
+    parser.add_argument("--library", type=Path, help="Registered skill library (default: WORK/library)")
+    parser.add_argument("--examples", action="store_true",
+                        help="Use the bundled demonstration skill for a new task, or list it")
+    parser.add_argument("--task-id", help="Execute one frozen task from data/test.jsonl")
+    parser.add_argument("--task-json", type=Path, help="Execute a new request with id, prompt, inputs and deliverables")
+    parser.add_argument("--arm", choices=["direct", "skill", "both"], default="both")
+    parser.add_argument("--score", action="store_true",
+                        help="Apply the frozen item-level rubrics to anonymized formal test outputs")
     args = parser.parse_args()
+    if args.examples and args.command not in ("list-skills", "run"):
+        parser.error("--examples is for list-skills or run --task-json")
+    if args.score and (args.command not in ("run", "pipeline") or args.examples or args.task_json):
+        parser.error("--score uses the published rubrics and frozen test tasks with run or pipeline")
+    if args.score and not (args.data / "rubrics.jsonl").is_file():
+        parser.error("--score requires rubrics.jsonl in the selected data directory")
     from pipeline.actor import IMAGE
     settings = {"image": args.image or IMAGE, "timeout": args.timeout, "max_calls": args.max_calls,
                 "max_io_tokens": args.max_io_tokens}
@@ -280,6 +346,20 @@ def main():
         parser.error("Execution limits must be positive and --revisions must be nonnegative")
     if args.command == "inspect":
         result = inspect_data(args.data)
+    elif args.command == "doctor":
+        from pipeline.actor import native_environment
+        result = native_environment(settings)
+    elif args.command in ("list-skills", "run"):
+        result = run_downstream(args, settings)
+    elif args.command == "pipeline":
+        from pipeline.actor import native_environment
+        if args.library is not None:
+            parser.error("pipeline uses skills admitted under --work. Use run --library for an existing library.")
+        if not native_environment(settings)["available"]:
+            parser.error("Configure the model profile and OpenClaw image first. Run 'python sgwgrc.py doctor'.")
+        result = {"dataset": inspect_data(args.data), "construction": build_all(args.data, args.work, settings)}
+        result["validation"] = validate_all(args.data, args.work, settings, args.revisions)
+        result["downstream"] = run_downstream(args, settings)
     elif args.command == "build":
         result = build_all(args.data, args.work, settings)
     else:

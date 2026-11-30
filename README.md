@@ -10,64 +10,111 @@ SG-WGRC builds reusable agent skills from past user–agent sessions. This repos
 
 Admission requires successful skill-assisted delivery on all selected tasks, observed reuse, working resources, and strictly lower **aggregate** input-plus-output tokens **and** model calls. Each arm uses the same request, input files, agent, model, image and budget. Calls are requests forwarded to the configured model endpoint, including retries and helper calls seen there. Missing usage or evidence leaves the review pending. Construction, diagnostic and review costs are recorded separately from the paired business executions.
 
+The appendix prompts are implemented as `M1`, `M2` and `M3` in [build.py](pipeline/build.py). M1 returns the goal and ordered, evidence-linked steps of a group. M2 returns one observed or missing record for each step in each session. M3 packages the metadata, workflow and step-bound resources. The orchestrator supplies the observed resource checks by exercising the resulting files with the native actor. The executable prompts add JSON contracts so the following stage can validate each response.
+
 ## Dataset
 
-Each UTF-8 JSONL file has one record per line. Inline `inputs` map relative filenames to their text contents. The three files can be read independently using Python's standard `json` module.
+Each UTF-8 JSONL file has one record per line. Inline `inputs` map relative filenames to their text contents. Each file can be read independently using Python's standard `json` module.
 
 | File | How it is used |
 | --- | --- |
 | [data/sessions.jsonl](data/sessions.jsonl) | Historical session excerpts for workflow organization and construction. Each turn has its original position, role and text. |
 | [data/heldout.jsonl](data/heldout.jsonl) | Separate evolution sources used for candidate trials. Each record supplies one request, its inputs and the expected output filenames. |
 | [data/test.jsonl](data/test.jsonl) | Three frozen test requests with their ten original text attachments. T0082 asks for an offline lesson and exercise, T0144 for a training timetable and calendar, and T0151 for a procurement quotation. These records are reserved for downstream evaluation. |
+| [data/rubrics.jsonl](data/rubrics.jsonl) | The original, frozen judge-only criteria for the three test tasks, with 11, 12 and 12 items respectively. Scoring uses this file after execution. Task workspaces receive the request and its inputs. |
 
 The sample includes **4 construction sessions (34 messages), 6 independent evolution trial tasks and 3 formal test tasks**. The construction examples cover interactive teaching pages and the two contract-review cases in the manuscript appendix: the supplier's revision of clause 6.4 and the client's revision of a two-site exclusivity clause. The trial pool has four teaching tasks and two further contract tasks. The ten evolution sources have distinct source-component IDs.
 
 Historical turns are excerpts. Names and local paths were removed or replaced. The four contract inputs in the construction and trial files are paragraph excerpts from archived **reconstructed DOCX** materials. Their source hashes and paragraph positions are recorded in the data. The trial requests add output filenames for the sample release. The three formal test cases include ten original attachments embedded as UTF-8 strings with source line endings and byte-order marks preserved.
 
-## Run
+## Run from a fresh checkout
 
-Use Python 3.11 or later. To verify the dataset structure and the split identifiers locally:
+The repository includes the OpenClaw adapter and its request meter. The executor also needs a running local Docker Engine, an OpenClaw image and a provider for model inference. Use Python 3.11 or later on the host.
+
+### Check the code and sample without a model
 
 ```sh
 python sgwgrc.py inspect
+python sgwgrc.py list-skills --examples
+python -B -m unittest discover -s tests -v
 ```
 
-For skill construction, configure an OpenAI-compatible chat completions endpoint. Set `SGWGRC_MODEL` to the builder model ID, `SGWGRC_BASE_URL` to the API base (for example, a URL ending in `/v1`), and `SGWGRC_API_KEY` to the credential when required. Endpoints without a response-format parameter can use `SGWGRC_JSON_MODE=0`.
+The example library contains the contract-clause candidate built and revised with two construction sessions. Its registered snapshot includes the actual `SKILL.md`, the paragraph locator, the decision template and their hashes. Its paired native cost measurements are pending. It is available for demonstration on new requests. Formal runs use admitted skills. [Example package](examples/skills/wf-001) · [Example provenance](examples/skills/registry.json)
 
-```sh
-python sgwgrc.py build --work ../sgwgrc-runs
-```
+### Connect OpenClaw and the model
 
-The work directory holds the source hash, workflow groups, turn evidence, builder requests, candidate packages and step-level construction records. In each construction record, `alignment` contains the full M2 matrix and `resource_check` contains the observed outcome, evidence paths, and a binding to the exact package, materials, budget and executor. Build checks candidates before trial selection, including candidates with no matching trial. If the executor is unavailable, its inventory and checks record that condition. Run build again after configuring the executor to complete pending checks. A passed result can be reused for the same binding.
-
-### Paired validation
-
-Validation uses the original Docker-based OpenClaw executor and a model usage relay. It requires a running Docker engine, the corresponding OpenClaw tools image loaded locally, and the pinned runtime files. The historical image tag is `skillloop-openclaw-eval:2026.9.5-tools-v5-final-20261008`. The image is a separate lab dependency. To retrieve the runtime:
-
-```sh
-git clone --filter=blob:none --sparse --single-branch --branch codex/wrd58-thin-pipeline https://github.com/jiaotangbuding177/WRD_dataset.git ../wrd-runtime
-git -C ../wrd-runtime sparse-checkout set full_evolution/20261109/execution/local
-git -C ../wrd-runtime switch --detach d8817cdfec80930d1cd4cc780288b1dce913d185
-```
-
-Set `SGWGRC_RUNTIME` to the absolute path of `full_evolution/20261109/execution/local/runtime` in that checkout. Its sibling `lib/` and `DESIGN_PINS.json` are used by the usage relay. Set `SGWGRC_MODEL_CONFIG` to a **private file outside this repository** with the actor endpoint and its actual model limits. Example structure:
+1. Import the original laboratory archive or build the compatible public image from the pinned OpenClaw commit. The following commands use the public tag. For the imported original, substitute `sgwgrc/openclaw:2026.9.5-frozen`. [Image setup, version and archive hashes](openclaw/README.md)
+2. Set `SGWGRC_MODEL_CONFIG` to the absolute path of a private JSON file outside this checkout. Both the builder and the executor can use this profile. Fill in the provider's actual limits. The fields below illustrate the format.
 
 ```json
 {
-  "model": "your-actor-model",
-  "base_url": "https://your-provider.example/v1",
-  "api_key": "your-actor-key",
+  "model": "ecnu-max",
+  "base_url": "https://chat.ecnu.edu.cn/open/api/v1",
+  "api_key": "YOUR_PRIVATE_API_KEY",
   "max_tokens": 8192,
   "context_window": 65536,
   "context_tokens": 65536
 }
 ```
 
+In PowerShell, set `$env:SGWGRC_MODEL_CONFIG = 'C:\private\model.json'`. On Linux use `export SGWGRC_MODEL_CONFIG=/private/model.json`. The optional `SGWGRC_MODEL`, `SGWGRC_BASE_URL` and `SGWGRC_API_KEY` override the builder profile. Set `SGWGRC_JSON_MODE=0` if the builder endpoint requires ordinary JSON instructions. The host relay uses port 18759. Run one execution at a time on each host.
+
 ```sh
-python sgwgrc.py validate --work ../sgwgrc-runs --image skillloop-openclaw-eval:2026.9.5-tools-v5-final-20261008
+python sgwgrc.py doctor --image sgwgrc/openclaw:2026.9.5-compatible
 ```
 
-The run directory contains both arms' observed artifacts, usage and decision records. Admitted packages appear under `library/`. Run one validation process per host with the default relay port 18759. The builder endpoint also performs post-execution evidence review. Inspecting delivery files, tools and model receipts is necessary when comparing a new run to reported experimental results.
+`available: true` confirms that the runtime, image, tools probe and local configuration are ready. The first model dispatch checks the provider connection.
+
+### Build, validate, publish and use skills
+
+Run the three method stages and then compare direct execution with the admitted library on a frozen task. The same image, actor model, input files, deliverable requirements and limits apply to both arms.
+
+```sh
+python sgwgrc.py pipeline --work ../sgwgrc-runs --image sgwgrc/openclaw:2026.9.5-compatible --task-id T0082 --arm both
+```
+
+To work stage by stage or reuse an existing run:
+
+```sh
+python sgwgrc.py build --work ../sgwgrc-runs --image sgwgrc/openclaw:2026.9.5-compatible
+python sgwgrc.py validate --work ../sgwgrc-runs --image sgwgrc/openclaw:2026.9.5-compatible
+python sgwgrc.py list-skills --work ../sgwgrc-runs
+python sgwgrc.py run --work ../sgwgrc-runs --image sgwgrc/openclaw:2026.9.5-compatible --task-id T0082 --arm both
+```
+
+Build writes the workflow groups, full M2 evidence matrix, candidate packages and source-material checks. Validation selects independent evolution trials, compares direct and skill-assisted workspaces and records decisions. An admission registers the exact version and file hashes in `WORK/library/registry.json`. A small dataset can yield zero admissions. In that case the library arm runs with an empty skill catalog.
+
+### Use a skill on a new task
+
+The repository includes a new illustrative task with two versions of a contract clause and a requested reply. This command lets native OpenClaw discover the bundled candidate and use its resources. The output records the arm as `demonstration`. The program rejects demonstration packages on formal test tasks.
+
+```sh
+python sgwgrc.py run --examples --task-json examples/request.json --arm skill --image sgwgrc/openclaw:2026.9.5-compatible
+```
+
+To use your admitted library, substitute `--library /path/to/library` for `--examples`, or use `--work ../sgwgrc-runs` to select the admissions from that workspace. A new task JSON contains `id`, `prompt`, a filename-to-text `inputs` map and a `deliverables` list. The published case illustrates the schema. [Example request](examples/request.json)
+
+### Reuse historical retained skills
+
+If you have the original WRD release with its 12 Git LFS volumes, the importer reads those volumes and copies only the named skill packages. It verifies the pinned release manifest, every volume digest and the package's entries in the original 29-skill, 154-file catalog before registering the selected files. The output directory must be new. [Frozen WRD release](https://github.com/jiaotangbuding177/WRD_dataset/tree/3a9ac4550430c50da301fd019528d96ee8ac5512) · [Importer](pipeline/import_retained.py)
+
+```sh
+python -m pipeline.import_retained --release /path/to/WRD_dataset --output ../historical-library --skill teaching-html-demo
+python sgwgrc.py list-skills --library ../historical-library
+python sgwgrc.py run --library ../historical-library --task-id T0082 --arm both --image sgwgrc/openclaw:2026.9.5-compatible
+```
+
+### Read the run evidence
+
+Each downstream run freezes the verified packages, mounts them under `/workspace/skills/` and lets the OpenClaw agent select relevant skills through its native catalog. Its first model request, read events and tool results provide distinct evidence of visibility, full reading and successful resource use. A workflow reuse verdict also needs a subsequent action grounded in the workflow. Each receipt links to the delivered files and reports usage coverage. `results.json` aggregates delivery, calls and tokens per arm. Missing measurements stay unknown. [Library and downstream runner](pipeline/library.py) · [Native actor and evidence review](pipeline/actor.py)
+
+For item-level quality on a frozen test task, append `--score` to either `run` or `pipeline`. The judge reads anonymized deliverables against the same frozen criteria across arms. Quality is computed separately from delivery success. Judge calls are recorded separately from execution costs. [Rubrics](data/rubrics.jsonl) · [Scorer](pipeline/score.py)
+
+Visual and interactive criteria require inspection of the artifact. To include independent inspection evidence after a run, pass the execution directory and the observation file to the scorer. The CLI help lists the observation fields. A required item without evidence leaves the dimension and overall Q unresolved.
+
+```sh
+python -m pipeline.score --run /path/to/execution/test-RUN --rubrics data/rubrics.jsonl --observations /path/to/observations.json
+```
 
 ## Provenance
 

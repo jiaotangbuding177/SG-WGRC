@@ -15,11 +15,20 @@ def save(path: Path, value):
 
 class Builder:
     def __init__(self, log_dir: Path):
-        self.url = os.getenv("SGWGRC_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-        self.model = os.environ.get("SGWGRC_MODEL")
-        self.key = os.environ.get("SGWGRC_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        profile = {}
+        profile_path = os.getenv("SGWGRC_MODEL_CONFIG")
+        if profile_path:
+            profile = json.loads(Path(profile_path).read_text(encoding="utf-8-sig"))
+        base = (os.getenv("SGWGRC_BASE_URL") or profile.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+        self.url = base + "/chat/completions"
+        self.model = os.getenv("SGWGRC_MODEL") or profile.get("model")
+        self.key = os.getenv("SGWGRC_API_KEY")
+        if not self.key and base == str(profile.get("base_url", "")).rstrip("/"):
+            self.key = profile.get("api_key")
+        if not self.key and base == "https://api.openai.com/v1":
+            self.key = os.getenv("OPENAI_API_KEY")
         if not self.model:
-            raise ValueError("Set SGWGRC_MODEL to the builder model ID.")
+            raise ValueError("Set SGWGRC_MODEL or supply an actor profile in SGWGRC_MODEL_CONFIG.")
         self.log_dir = log_dir
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.count = 0
