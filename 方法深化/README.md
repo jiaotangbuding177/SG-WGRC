@@ -47,3 +47,7 @@ The revised [reusable workflow catalogue](复用工作流复核/公开工作流�
 contains 112 recurring, reusable procedures, rather than the earlier complete
 task-type inventory. See the [review summary](复用工作流复核/复用工作流复核摘要.md)
 for the selection criteria and evaluation denominators.
+
+## Zero-model workflow grouping benchmark
+
+[Actual script-only evaluation](工作流归并实测/公开实测摘要.md) compares retrieval, strict grouping, lexical alignment and a connected-component ablation on the frozen 112-workflow reference. It reports the measured limitations rather than estimates; source-level records remain local.
