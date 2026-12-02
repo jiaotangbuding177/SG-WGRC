@@ -1,0 +1,62 @@
+{
+  "predicted_groups": 207,
+  "reviewed_groups": 199,
+  "status_counts": {
+    "model_deferred": 142,
+    "invalid_response": 8,
+    "card_emitted": 49
+  },
+  "emitted_cards": 49,
+  "eligibility_failures": {},
+  "reference_membership": {
+    "structurally_qualified_cards": 49,
+    "reference_workflows": 112,
+    "pure_single_reference_cards": 35,
+    "pure_card_fraction_of_qualified": 0.7142857142857143,
+    "mixed_cards_including_reference_plus_background": 0,
+    "background_only_cards": 14,
+    "distinct_reference_workflows_with_a_pure_card": 29,
+    "excess_pure_fragments_beyond_one_per_reference": 6,
+    "reference_workflows_split_across_multiple_pure_cards": 4,
+    "exact_membership_cards": 2
+  },
+  "qualification": "Structural evidence and membership checks; semantic correctness of step input/output requires separate review.",
+  "historical_source_overlap": {
+    "historical_cards": 121,
+    "historical_cards_with_cross_component_pair": 68,
+    "historical_cards_with_a_source_pair_represented": 15,
+    "qualified_cards_with_a_source_pair_in_a_historical_card": 24,
+    "distinct_predicted_source_pairs": 101,
+    "source_pairs_shared_with_historical_catalog": 55,
+    "historical_cards_with_exact_source_set_and_cross_component_pair": 2,
+    "interpretation": "Source-set overlap only; it does not establish a workflow match."
+  },
+  "after_final_review_and_deduplication": {
+    "distinct_final_routes": 39,
+    "source_candidate_cards_in_final_routes": 40,
+    "additional_cards_absorbed_into_final_routes": 1,
+    "candidate_cards_outside_final_routes": 9,
+    "reference_membership_on_member_union": {
+      "structurally_qualified_cards": 39,
+      "reference_workflows": 112,
+      "pure_single_reference_cards": 28,
+      "pure_card_fraction_of_qualified": 0.717948717948718,
+      "mixed_cards_including_reference_plus_background": 1,
+      "background_only_cards": 10,
+      "distinct_reference_workflows_with_a_pure_card": 24,
+      "excess_pure_fragments_beyond_one_per_reference": 4,
+      "reference_workflows_split_across_multiple_pure_cards": 4,
+      "exact_membership_cards": 1
+    },
+    "historical_source_overlap": {
+      "historical_cards": 121,
+      "historical_cards_with_cross_component_pair": 68,
+      "historical_cards_with_a_source_pair_represented": 13,
+      "qualified_cards_with_a_source_pair_in_a_historical_card": 18,
+      "distinct_predicted_source_pairs": 67,
+      "source_pairs_shared_with_historical_catalog": 29,
+      "historical_cards_with_exact_source_set_and_cross_component_pair": 2,
+      "interpretation": "Source-set overlap only; it does not establish a workflow match."
+    }
+  }
+}

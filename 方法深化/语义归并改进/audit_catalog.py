@@ -143,6 +143,25 @@ def historical_overlap(groups, instances, components, old):
     }
 
 
+def formal_memberships(catalog, qualified_by_card):
+    """Rebuild each final route's membership solely from the archived candidate cards."""
+    groups = []
+    used = set()
+    route_ids = set()
+    for route in catalog["workflows"]:
+        route_id = route["workflow_id"]
+        require(nonempty(route_id) and route_id not in route_ids, "Invalid or duplicate final route ID")
+        route_ids.add(route_id)
+        card_ids = route["member_card_ids"]
+        require(isinstance(card_ids, list) and card_ids and len(set(card_ids)) == len(card_ids),
+                "Missing or duplicate candidate within a final route")
+        require(not used.intersection(card_ids) and set(card_ids) <= qualified_by_card.keys(),
+                "Candidate repeats across final routes or lacks a validated source group")
+        groups.append(set().union(*(qualified_by_card[i] for i in card_ids)))
+        used.update(card_ids)
+    return groups, len(used)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--run", type=Path, default=HERE / "catalog_run")
@@ -151,6 +170,7 @@ def main():
     cli.add_argument("--sources", type=Path, required=True)
     cli.add_argument("--reference", type=Path, required=True)
     cli.add_argument("--historical", type=Path, help="Optional source-level archive in ROUTES.json format")
+    cli.add_argument("--formal", type=Path, help="Optional finalized, deduplicated route catalog")
     a = cli.parse_args()
     summary = read(a.run / "summary.json")
     ledger = read(a.run / "review_ledger.json")
@@ -170,7 +190,7 @@ def main():
     catalog = read(a.run / "catalog.json")["workflows"]
     cards = {c["workflow_id"]: c for c in catalog}
     require(len(cards) == len(catalog) == summary["emitted_candidate_cards"], "Catalog count mismatch")
-    qualified = []
+    qualified_by_card = {}
     invalid, statuses, seen = Counter(), Counter(), set()
     for key in selected:
         record = read(a.run / "records" / (key + ".json"))
@@ -187,8 +207,11 @@ def main():
         if problem:
             invalid[problem] += 1
         else:
-            qualified.append(grouped[key])
+            qualified_by_card[card_id] = grouped[key]
     require(seen == cards.keys() and dict(statuses) == summary["statuses"], "Catalog/record totals differ")
+    qualified = list(qualified_by_card.values())
+    if a.formal:
+        final_groups, used_count = formal_memberships(read(a.formal), qualified_by_card)
     # Reference labels and old route memberships are first read after the catalog is finalized.
     reference = {r["id"]: r for r in map(json.loads, a.reference.read_bytes().splitlines())
                  if r.get("eligible", True) and r["status"] == "observed"}
@@ -199,7 +222,20 @@ def main():
         "qualification": "Structural evidence and membership checks; semantic correctness of step input/output requires separate review.",
     }
     if a.historical:
-        result["historical_source_overlap"] = historical_overlap(qualified, instances, components, read(a.historical)["routes"])
+        historical = read(a.historical)["routes"]
+        result["historical_source_overlap"] = historical_overlap(qualified, instances, components, historical)
+    if a.formal:
+        result["after_final_review_and_deduplication"] = {
+            "distinct_final_routes": len(final_groups),
+            "source_candidate_cards_in_final_routes": used_count,
+            "additional_cards_absorbed_into_final_routes": used_count - len(final_groups),
+            "candidate_cards_outside_final_routes": len(qualified) - used_count,
+            "reference_membership_on_member_union": score_membership(final_groups, reference),
+        }
+        if a.historical:
+            result["after_final_review_and_deduplication"]["historical_source_overlap"] = historical_overlap(
+                final_groups, instances, components, historical
+            )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
