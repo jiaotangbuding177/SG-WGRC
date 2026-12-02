@@ -55,3 +55,7 @@ for the selection criteria and evaluation denominators.
 ## Semantic verification research
 
 [Prior work and algorithm selection](语义归并调研/语义模块调研与算法选型.md): evidence-grounded, budgeted semantic constraints and candidate-graph clustering, based on published research and the measured zero-model bottleneck.
+
+## Live semantic verification pilot
+
+[Measured 96-relation pilot and algorithm code](语义归并实测/公开实测摘要.md) reports same-query semantic gains, output validation, constrained grouping and the execution blocker. Later budget checkpoints remain unmeasured. Provider-specific configuration and source-level results remain local.
