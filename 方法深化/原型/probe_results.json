@@ -1,0 +1,274 @@
+{
+  "scope": "constructed mechanism tests, predefined fault and patch catalogue",
+  "single_fault_cases": 6,
+  "single_accepted": 6,
+  "single_fixed_middle": 2,
+  "double_fault_cases": 6,
+  "double_rejected": 6,
+  "runs": [
+    {
+      "fixture": "tiered quote",
+      "injected": [
+        0
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed tiers"
+      ],
+      "candidate": [
+        0
+      ],
+      "patch_passed": true,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 5
+    },
+    {
+      "fixture": "tiered quote",
+      "injected": [
+        1
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed tiers",
+        "selected unit price and row"
+      ],
+      "candidate": [
+        1
+      ],
+      "patch_passed": true,
+      "always_patch_middle_passed": true,
+      "checks_per_patch": 5
+    },
+    {
+      "fixture": "tiered quote",
+      "injected": [
+        2
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed tiers",
+        "selected unit price and row"
+      ],
+      "candidate": [
+        2
+      ],
+      "patch_passed": true,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 5
+    },
+    {
+      "fixture": "tiered quote",
+      "injected": [
+        0,
+        1
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed tiers"
+      ],
+      "candidate": [
+        0
+      ],
+      "patch_passed": false,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 5
+    },
+    {
+      "fixture": "tiered quote",
+      "injected": [
+        0,
+        2
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed tiers"
+      ],
+      "candidate": [
+        0
+      ],
+      "patch_passed": false,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 5
+    },
+    {
+      "fixture": "tiered quote",
+      "injected": [
+        1,
+        2
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed tiers",
+        "selected unit price and row"
+      ],
+      "candidate": [
+        1
+      ],
+      "patch_passed": false,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 5
+    },
+    {
+      "fixture": "batch evidence",
+      "injected": [
+        0
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed records"
+      ],
+      "candidate": [
+        0
+      ],
+      "patch_passed": true,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 4
+    },
+    {
+      "fixture": "batch evidence",
+      "injected": [
+        1
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed records",
+        "indexed records"
+      ],
+      "candidate": [
+        1
+      ],
+      "patch_passed": true,
+      "always_patch_middle_passed": true,
+      "checks_per_patch": 4
+    },
+    {
+      "fixture": "batch evidence",
+      "injected": [
+        2
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed records",
+        "indexed records"
+      ],
+      "candidate": [
+        2
+      ],
+      "patch_passed": true,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 4
+    },
+    {
+      "fixture": "batch evidence",
+      "injected": [
+        0,
+        1
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed records"
+      ],
+      "candidate": [
+        0
+      ],
+      "patch_passed": false,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 4
+    },
+    {
+      "fixture": "batch evidence",
+      "injected": [
+        0,
+        2
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed records"
+      ],
+      "candidate": [
+        0
+      ],
+      "patch_passed": false,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 4
+    },
+    {
+      "fixture": "batch evidence",
+      "injected": [
+        1,
+        2
+      ],
+      "final_only_candidates": 3,
+      "without_probes": [
+        0,
+        1,
+        2
+      ],
+      "probes": [
+        "parsed records",
+        "indexed records"
+      ],
+      "candidate": [
+        1
+      ],
+      "patch_passed": false,
+      "always_patch_middle_passed": false,
+      "checks_per_patch": 4
+    }
+  ]
+}

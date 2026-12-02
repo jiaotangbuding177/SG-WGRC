@@ -1,0 +1,129 @@
+--- a/sgwgrc.py
++++ b/sgwgrc.py
+@@ -98,7 +98,7 @@
+     return base / "candidates" / key, base / "construction" / (key + ".json")
+ 
+ 
+-def build_all(data, work, settings=None):
++def build_all(data, work, settings=None, *, methods=None):
+     from pipeline.actor import IMAGE, make_actor, native_environment
+     from pipeline.build import InsufficientRecurrence
+ 
+@@ -111,14 +111,21 @@
+     actor = make_actor(ask)
+     registry = work / "workflows.json"
+     digest = sha256(source_file.read_bytes()).hexdigest()
++    profile = methods.group_profile if methods is not None else None
+     if registry.exists():
+         cached = read(registry)
+         if cached["source_sha256"] != digest or cached["builder_model"] != ask.model:
+             raise ValueError("Source data or builder model changed. Choose a new work directory.")
++        if cached.get("group_profile") != profile:
++            raise ValueError("Grouping method or annotations changed. Choose a new work directory.")
+         workflows = cached["workflows"]
+     else:
+-        workflows = organize(sessions, ask)
+-        save(registry, {"source_sha256": digest, "builder_model": ask.model, "workflows": workflows})
++        organizer = methods.group_builder(ask, sessions, work) if methods is not None else ask
++        workflows = organize(sessions, organizer)
++        record = {"source_sha256": digest, "builder_model": ask.model, "workflows": workflows}
++        if profile is not None:
++            record["group_profile"] = profile
++        save(registry, record)
+     statuses = {}
+     for wf in workflows:
+         path, state = candidate_paths(work, wf["id"])
+@@ -305,7 +312,7 @@
+     return with_locations(result)
+ 
+ 
+-def validate_all(data, work, settings, revision_limit):
++def validate_all(data, work, settings, revision_limit, *, methods=None):
+     from pipeline.actor import make_actor, native_environment
+     from pipeline.library import freeze_admissions, publish
+ 
+@@ -366,8 +373,11 @@
+             rechecks += 1
+             issues = {i["task_id"] for i in feedback.get("issues", [])}
+             triggers = [t for t in tasks if t["id"] in issues]
+-            package = construct(wf, support, ask, new, previous=package, feedback=feedback,
++            revised = construct(wf, support, ask, new, previous=package, feedback=feedback,
+                                 available_tools_and_dependencies=inventory)
++            if methods is not None and "revision_plan" in feedback:
++                methods.check_change(package, revised, old, new, feedback["revision_plan"])
++            package = revised
+             package["construction_environment"] = inventory
+             check_dir = trial_dir / f"repair-{rechecks}"
+             return check_version(actor, settings, inventory, sources + triggers, new, package,
+@@ -390,9 +400,11 @@
+                 decisions[key] = "no_matching_evolution_task"
+                 save(jobs / "decisions.json", decisions)
+                 continue
++            review_hook = (methods.review_hook(key, lambda: package)
++                           if methods is not None else None)
+             review = validate(candidate, tasks, actor=actor, revise=revise, settings=settings,
+                               out=trial_dir / "pairs", library=work / "library",
+-                              max_revisions=revision_limit-rechecks)
++                              max_revisions=revision_limit-rechecks, review_hook=review_hook)
+             if review["decision"] == "admit":
+                 decision_path = Path(review["run_dir"]) / "decision.json"
+                 publish(work / "library", Path(review["admitted_path"]), decision_path)
+@@ -478,7 +490,7 @@
+     return result
+ 
+ 
+-def main():
++def main(methods=None):
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("command", choices=["inspect", "doctor", "build", "validate", "list-skills", "run", "pipeline"])
+     parser.add_argument("--data", type=Path, default=ROOT / "data")
+@@ -527,14 +539,14 @@
+         if not dataset["heldout.jsonl"]:
+             raise ValueError("No held-out evolution tasks are available for validation in heldout.jsonl")
+         require_native(settings)
+-        result = {"dataset": dataset, "construction": build_all(args.data, args.work, settings)}
+-        result["validation"] = validate_all(args.data, args.work, settings, args.revisions)
++        result = {"dataset": dataset, "construction": build_all(args.data, args.work, settings, methods=methods)}
++        result["validation"] = validate_all(args.data, args.work, settings, args.revisions, methods=methods)
+         args.library = Path(result["validation"]["library"])
+         result["downstream"] = run_downstream(args, settings)
+     elif args.command == "build":
+-        result = build_all(args.data, args.work, settings)
++        result = build_all(args.data, args.work, settings, methods=methods)
+     else:
+-        result = validate_all(args.data, args.work, settings, args.revisions)
++        result = validate_all(args.data, args.work, settings, args.revisions, methods=methods)
+     print(json.dumps(result, indent=2, ensure_ascii=False))
+ 
+ 
+--- a/pipeline/build.py
++++ b/pipeline/build.py
+@@ -391,6 +391,8 @@
+     issues = feedback.get("issues", [])
+     affected = {issue["task_id"] for issue in issues}
+     result = {k: feedback[k] for k in ("reasons", "totals", "decision") if k in feedback}
++    if "revision_plan" in feedback:
++        result["revision_plan"] = feedback["revision_plan"]
+     result["issues"] = [{k: v for k, v in issue.items() if k not in {"evidence_dirs", "evidence_dir"}}
+                         for issue in issues]
+     result["cases"] = []
+--- a/pipeline/validate.py
++++ b/pipeline/validate.py
+@@ -190,7 +190,7 @@
+     return destination
+ 
+ 
+-def validate(candidate, tasks, *, actor, revise, settings, out, library, max_revisions=2):
++def validate(candidate, tasks, *, actor, revise, settings, out, library, max_revisions=2, review_hook=None):
+     """Validate a candidate on a preselected list of matching evolution tasks.
+ 
+     actor(task, skill_or_None, settings, trial_dir) returns JSON with
+@@ -241,6 +241,8 @@
+             raise ValueError("Executor modified the mounted candidate; paired evidence is invalid")
+         review = _review(pairs)
+         review.update(version=n, run_dir=str(run), candidate_files=version)
++        if review_hook is not None:
++            review_hook(review)
+         _save(stage / "review.json", review)
+         if review["decision"] == "admit":
+             review["admitted_path"] = str(_admit(skill, candidate.name, library, version))

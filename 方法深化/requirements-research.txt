@@ -1,0 +1,5 @@
+# Optional offline research dependencies.
+# Core exact merge, revision probes and pairwise evaluation use the standard library.
+numpy>=1.26
+pypdf>=4
+PyMuPDF>=1.23

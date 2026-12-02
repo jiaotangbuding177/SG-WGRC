@@ -1,0 +1,411 @@
+{
+  "scope": "构造的采购示例，用于验证程序分支。三个来源与报价记录均为演示数据。",
+  "instances": [
+    {
+      "id": "i1",
+      "session_id": "demo-A",
+      "goal": "比较到货总价并交付采购比价表",
+      "operations": [
+        "提取产品型号和价格",
+        "统一含税价格",
+        "核对运费并生成比价表"
+      ],
+      "turn_ids": [
+        "m0",
+        "m1",
+        "m2",
+        "m3"
+      ]
+    },
+    {
+      "id": "i2",
+      "session_id": "demo-B",
+      "goal": "比较到货总价并交付采购比价表",
+      "operations": [
+        "提取产品型号和价格",
+        "统一含税价格",
+        "核对运费并生成比价表"
+      ],
+      "turn_ids": [
+        "m0",
+        "m1",
+        "m2",
+        "m3"
+      ]
+    },
+    {
+      "id": "i3",
+      "session_id": "demo-C",
+      "goal": "比较到货总价并交付采购比价表",
+      "operations": [
+        "提取产品型号和价格",
+        "统一含税价格",
+        "核对运费并生成比价表"
+      ],
+      "turn_ids": [
+        "m0",
+        "m1",
+        "m2",
+        "m3"
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "id": "demo-A",
+      "component_id": "component-A",
+      "split": "evolution",
+      "turns": [
+        {
+          "id": "m0",
+          "role": "user",
+          "content": "请比较到货总价并交付采购比价表，最终核价仅采用供应商报价。"
+        },
+        {
+          "id": "m1",
+          "role": "assistant",
+          "content": "已从供应商报价提取设备型号和原价。"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "content": "已按12%税率计算含税价格。"
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "content": "运费缺失项已标为待询，并将含税价和运费写入采购比价表。"
+        }
+      ]
+    },
+    {
+      "id": "demo-B",
+      "component_id": "component-B",
+      "split": "evolution",
+      "turns": [
+        {
+          "id": "m0",
+          "role": "user",
+          "content": "请比较到货总价并交付采购比价表，最终核价仅采用供应商报价。"
+        },
+        {
+          "id": "m1",
+          "role": "assistant",
+          "content": "已从供应商报价提取设备型号和原价。"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "content": "已按9%税率计算含税价格。"
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "content": "运费缺失项已标为待询，并将含税价和运费写入采购比价表。"
+        }
+      ]
+    },
+    {
+      "id": "demo-C",
+      "component_id": "component-C",
+      "split": "evolution",
+      "turns": [
+        {
+          "id": "m0",
+          "role": "user",
+          "content": "请比较到货总价并交付采购比价表，最终核价仅采用框架协议约定价。"
+        },
+        {
+          "id": "m1",
+          "role": "assistant",
+          "content": "已从框架协议约定价提取设备型号和原价。"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "content": "已按9%税率计算含税价格。"
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "content": "运费缺失项已标为待询，并将含税价和运费写入采购比价表。"
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "i1": {
+      "session_id": "demo-A",
+      "type_vocabulary": "demo-purchase-v1",
+      "rule_vocabulary": "demo-price-v1",
+      "goal_contract": {
+        "purpose_id": "compare_delivered_prices",
+        "deliverable_id": "procurement_comparison_table",
+        "evidence": [
+          {
+            "turn_id": "m0",
+            "quote": "比较到货总价并交付采购比价表"
+          }
+        ]
+      },
+      "decision_rules": [
+        {
+          "kind": "exclusive_basis",
+          "slot": "price",
+          "scope": "final_valuation",
+          "basis": "supplier_quote",
+          "evidence": [
+            {
+              "turn_id": "m0",
+              "quote": "最终核价仅采用供应商报价"
+            }
+          ]
+        }
+      ],
+      "dependencies_complete": true,
+      "trace_order_verified": true,
+      "steps": [
+        {
+          "id": "s1",
+          "operation": "提取产品型号和价格",
+          "operation_id": "read_price",
+          "input_types": [
+            "price_record"
+          ],
+          "output_types": [
+            "raw_price"
+          ],
+          "depends_on": [],
+          "evidence": [
+            {
+              "turn_id": "m1",
+              "quote": "已从供应商报价提取设备型号和原价。"
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "operation": "统一含税价格",
+          "operation_id": "normalize_tax",
+          "input_types": [
+            "raw_price"
+          ],
+          "output_types": [
+            "tax_price"
+          ],
+          "depends_on": [
+            "s1"
+          ],
+          "evidence": [
+            {
+              "turn_id": "m2",
+              "quote": "已按12%税率计算含税价格。"
+            }
+          ]
+        },
+        {
+          "id": "s3",
+          "operation": "核对运费并生成比价表",
+          "operation_id": "compare",
+          "input_types": [
+            "tax_price"
+          ],
+          "output_types": [
+            "comparison_table"
+          ],
+          "depends_on": [
+            "s2"
+          ],
+          "evidence": [
+            {
+              "turn_id": "m3",
+              "quote": "运费缺失项已标为待询，并将含税价和运费写入采购比价表。"
+            }
+          ]
+        }
+      ]
+    },
+    "i2": {
+      "session_id": "demo-B",
+      "type_vocabulary": "demo-purchase-v1",
+      "rule_vocabulary": "demo-price-v1",
+      "goal_contract": {
+        "purpose_id": "compare_delivered_prices",
+        "deliverable_id": "procurement_comparison_table",
+        "evidence": [
+          {
+            "turn_id": "m0",
+            "quote": "比较到货总价并交付采购比价表"
+          }
+        ]
+      },
+      "decision_rules": [
+        {
+          "kind": "exclusive_basis",
+          "slot": "price",
+          "scope": "final_valuation",
+          "basis": "supplier_quote",
+          "evidence": [
+            {
+              "turn_id": "m0",
+              "quote": "最终核价仅采用供应商报价"
+            }
+          ]
+        }
+      ],
+      "dependencies_complete": true,
+      "trace_order_verified": true,
+      "steps": [
+        {
+          "id": "s1",
+          "operation": "提取产品型号和价格",
+          "operation_id": "read_price",
+          "input_types": [
+            "price_record"
+          ],
+          "output_types": [
+            "raw_price"
+          ],
+          "depends_on": [],
+          "evidence": [
+            {
+              "turn_id": "m1",
+              "quote": "已从供应商报价提取设备型号和原价。"
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "operation": "统一含税价格",
+          "operation_id": "normalize_tax",
+          "input_types": [
+            "raw_price"
+          ],
+          "output_types": [
+            "tax_price"
+          ],
+          "depends_on": [
+            "s1"
+          ],
+          "evidence": [
+            {
+              "turn_id": "m2",
+              "quote": "已按9%税率计算含税价格。"
+            }
+          ]
+        },
+        {
+          "id": "s3",
+          "operation": "核对运费并生成比价表",
+          "operation_id": "compare",
+          "input_types": [
+            "tax_price"
+          ],
+          "output_types": [
+            "comparison_table"
+          ],
+          "depends_on": [
+            "s2"
+          ],
+          "evidence": [
+            {
+              "turn_id": "m3",
+              "quote": "运费缺失项已标为待询，并将含税价和运费写入采购比价表。"
+            }
+          ]
+        }
+      ]
+    },
+    "i3": {
+      "session_id": "demo-C",
+      "type_vocabulary": "demo-purchase-v1",
+      "rule_vocabulary": "demo-price-v1",
+      "goal_contract": {
+        "purpose_id": "compare_delivered_prices",
+        "deliverable_id": "procurement_comparison_table",
+        "evidence": [
+          {
+            "turn_id": "m0",
+            "quote": "比较到货总价并交付采购比价表"
+          }
+        ]
+      },
+      "decision_rules": [
+        {
+          "kind": "exclusive_basis",
+          "slot": "price",
+          "scope": "final_valuation",
+          "basis": "agreement_price",
+          "evidence": [
+            {
+              "turn_id": "m0",
+              "quote": "最终核价仅采用框架协议约定价"
+            }
+          ]
+        }
+      ],
+      "dependencies_complete": true,
+      "trace_order_verified": true,
+      "steps": [
+        {
+          "id": "s1",
+          "operation": "提取产品型号和价格",
+          "operation_id": "read_price",
+          "input_types": [
+            "price_record"
+          ],
+          "output_types": [
+            "raw_price"
+          ],
+          "depends_on": [],
+          "evidence": [
+            {
+              "turn_id": "m1",
+              "quote": "已从框架协议约定价提取设备型号和原价。"
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "operation": "统一含税价格",
+          "operation_id": "normalize_tax",
+          "input_types": [
+            "raw_price"
+          ],
+          "output_types": [
+            "tax_price"
+          ],
+          "depends_on": [
+            "s1"
+          ],
+          "evidence": [
+            {
+              "turn_id": "m2",
+              "quote": "已按9%税率计算含税价格。"
+            }
+          ]
+        },
+        {
+          "id": "s3",
+          "operation": "核对运费并生成比价表",
+          "operation_id": "compare",
+          "input_types": [
+            "tax_price"
+          ],
+          "output_types": [
+            "comparison_table"
+          ],
+          "depends_on": [
+            "s2"
+          ],
+          "evidence": [
+            {
+              "turn_id": "m3",
+              "quote": "运费缺失项已标为待询，并将含税价和运费写入采购比价表。"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
