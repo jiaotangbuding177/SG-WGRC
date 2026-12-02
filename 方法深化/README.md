@@ -42,3 +42,8 @@ retrieval rate as the measured accuracy of reusable-workflow discovery.
 The real source-level evaluation reference must be provided locally by the
 data owner. The public branch deliberately does not contain private enterprise
 source mappings or case-level histories.
+
+The revised [reusable workflow catalogue](复用工作流复核/公开工作流目录.csv)
+contains 112 recurring, reusable procedures, rather than the earlier complete
+task-type inventory. See the [review summary](复用工作流复核/复用工作流复核摘要.md)
+for the selection criteria and evaluation denominators.
